@@ -1,0 +1,357 @@
+/* StratTrader Overlay — styled to match StratLords dark bronze ledger aesthetic */
+#st-toggle-btn {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 99990;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(212, 169, 98, 0.55);
+  background: linear-gradient(180deg, #2e2318 0%, #1c150e 100%);
+  color: #f3dfb6;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  cursor: pointer;
+  transition: transform 0.12s ease, border-color 0.12s ease;
+}
+
+#st-toggle-btn:hover {
+  transform: translateY(-1px);
+  border-color: #e6be78;
+}
+
+#st-toggle-btn .st-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #6ee7a0;
+  box-shadow: 0 0 8px rgba(110, 231, 160, 0.7);
+}
+
+#st-drawer {
+  position: fixed;
+  top: 64px;
+  right: 16px;
+  bottom: 66px;
+  width: 410px;
+  max-width: calc(100vw - 32px);
+  z-index: 99995;
+  display: flex;
+  flex-direction: column;
+  border-radius: 12px;
+  border: 1px solid rgba(212, 169, 98, 0.4);
+  background: rgba(24, 18, 13, 0.96);
+  backdrop-filter: blur(10px);
+  color: #eee2cc;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: 12.5px;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.65);
+  overflow: hidden;
+}
+
+#st-drawer.st-hidden {
+  display: none;
+}
+
+.st-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 14px;
+  border-bottom: 1px solid rgba(212, 169, 98, 0.22);
+  background: rgba(38, 28, 19, 0.9);
+}
+
+.st-title-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.st-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: #f4d89f;
+}
+
+.st-subtitle {
+  font-size: 11px;
+  color: #bba88c;
+}
+
+.st-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.st-btn {
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(212, 169, 98, 0.35);
+  background: #33261a;
+  color: #f3dfb6;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.st-btn:hover:not(:disabled) {
+  background: #443322;
+  border-color: #e6be78;
+}
+
+.st-btn:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
+.st-btn-primary {
+  background: linear-gradient(180deg, #b88a44 0%, #8e672e 100%);
+  border-color: #d6a95d;
+  color: #16100a;
+}
+
+.st-btn-primary:hover:not(:disabled) {
+  background: linear-gradient(180deg, #ca9b52 0%, #9f7536 100%);
+}
+
+.st-btn-xs {
+  padding: 3px 7px;
+  font-size: 10.5px;
+}
+
+.st-stats-bar {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  padding: 8px 12px;
+  background: rgba(18, 13, 9, 0.85);
+  border-bottom: 1px solid rgba(212, 169, 98, 0.14);
+}
+
+.st-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.st-stat-label {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #9e8c72;
+}
+
+.st-stat-val {
+  font-size: 12px;
+  font-weight: 700;
+  color: #f4d89f;
+}
+
+.st-tabs {
+  display: flex;
+  border-bottom: 1px solid rgba(212, 169, 98, 0.2);
+  background: #201810;
+}
+
+.st-tab {
+  flex: 1;
+  padding: 8px 6px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: #bba88c;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.st-tab.st-active {
+  color: #f4d89f;
+  border-bottom-color: #d6a95d;
+  background: rgba(214, 169, 93, 0.08);
+}
+
+.st-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.st-card {
+  border: 1px solid rgba(212, 169, 98, 0.22);
+  border-radius: 8px;
+  background: rgba(40, 30, 21, 0.72);
+  padding: 9px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.st-card-current {
+  border-color: rgba(110, 231, 160, 0.45);
+}
+
+.st-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.st-route-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #f7ead0;
+}
+
+.st-good-name {
+  color: #e6be78;
+  font-weight: 600;
+}
+
+.st-profit {
+  color: #6ee7a0;
+  font-weight: 700;
+}
+
+.st-loss {
+  color: #f87171;
+  font-weight: 700;
+}
+
+.st-muted {
+  color: #a99880;
+  font-size: 11px;
+}
+
+.st-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.st-badge {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: #dfd0b8;
+}
+
+.st-badge-demand {
+  background: rgba(110, 231, 160, 0.16);
+  border-color: rgba(110, 231, 160, 0.45);
+  color: #86efac;
+}
+
+.st-badge-warn {
+  background: rgba(251, 191, 36, 0.16);
+  border-color: rgba(251, 191, 36, 0.45);
+  color: #fcd34d;
+}
+
+.st-badge-danger {
+  background: rgba(248, 113, 113, 0.16);
+  border-color: rgba(248, 113, 113, 0.45);
+  color: #fca5a5;
+}
+
+.st-badge-here {
+  background: rgba(96, 165, 250, 0.18);
+  border-color: rgba(96, 165, 250, 0.45);
+  color: #93c5fd;
+}
+
+.st-mini-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11px;
+  margin-top: 2px;
+}
+
+.st-mini-table td {
+  padding: 3px 2px;
+  border-top: 1px solid rgba(212, 169, 98, 0.12);
+}
+
+.st-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 11.5px;
+}
+
+.st-field label {
+  color: #d6c5a9;
+  font-weight: 600;
+}
+
+.st-field select,
+.st-field input[type="number"] {
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(212, 169, 98, 0.35);
+  background: #17110b;
+  color: #f4e6c9;
+  font-size: 12px;
+}
+
+.st-checkbox {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: #e4d5bc;
+  cursor: pointer;
+}
+
+.st-empty {
+  text-align: center;
+  color: #a99880;
+  padding: 20px 10px;
+  line-height: 1.45;
+}
+
+.st-error {
+  border: 1px solid rgba(248, 113, 113, 0.45);
+  background: rgba(127, 29, 29, 0.28);
+  color: #fecaca;
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 11.5px;
+}
+
+.st-footer {
+  padding: 7px 12px;
+  border-top: 1px solid rgba(212, 169, 98, 0.16);
+  background: rgba(18, 13, 9, 0.9);
+  font-size: 10.5px;
+  color: #9e8c72;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.st-link {
+  color: #e6be78;
+  text-decoration: none;
+  font-weight: 600;
+}
+
+.st-link:hover {
+  text-decoration: underline;
+}

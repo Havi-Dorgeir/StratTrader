@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <title>StratTrader</title>
+  <style>
+    body {
+      width: 280px;
+      margin: 0;
+      padding: 14px;
+      background: #1a140e;
+      color: #f0e2c6;
+      font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+      font-size: 12.5px;
+    }
+    h1 {
+      margin: 0 0 4px;
+      font-size: 15px;
+      color: #f4d89f;
+    }
+    p {
+      margin: 6px 0;
+      color: #bba88c;
+      line-height: 1.4;
+    }
+    button {
+      width: 100%;
+      margin-top: 10px;
+      padding: 9px 12px;
+      border-radius: 6px;
+      border: 1px solid #d6a95d;
+      background: linear-gradient(180deg, #b88a44 0%, #8e672e 100%);
+      color: #16100a;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    button:hover {
+      background: linear-gradient(180deg, #ca9b52 0%, #9f7536 100%);
+    }
+    .badge {
+      display: inline-block;
+      margin-top: 6px;
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-size: 10.5px;
+      background: rgba(110, 231, 160, 0.14);
+      border: 1px solid rgba(110, 231, 160, 0.4);
+      color: #86efac;
+    }
+  </style>
+</head>
+<body>
+  <h1>StratTrader</h1>
+  <span class="badge">Read-Only Co-Pilot · v0.1.1</span>
+  <p>Откройте страницу рынка StratLords — в правом нижнем углу появится кнопка <strong>StratTrader</strong> для анализа 22 городов, трюма и маршрутов.</p>
+  <button id="open-market">Открыть Market</button>
+  <script src="popup.js"></script>
+</body>
+</html>
