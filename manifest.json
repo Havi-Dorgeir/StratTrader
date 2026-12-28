@@ -1,8 +1,13 @@
 {
   "manifest_version": 3,
-  "name": "StratTrader — StratLords Market Analyzer",
-  "version": "0.1.1",
-  "description": "Read-only анализатор рынка, расчёт выгодных маршрутов (gold/hour) и co-pilot для торговли в StratLords (Opera GX / Chromium).",
+  "name": "StratTrader — StratLords Market Co-Pilot",
+  "version": "0.2.0",
+  "description": "Точный read-only анализатор рынка StratLords: точные формулы Stock surcharge / Demand discount, граф дорог, цепочки A→B→C, сырьё деревень и PvP-радар.",
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
   "permissions": [
     "storage"
   ],
@@ -12,12 +17,16 @@
   ],
   "action": {
     "default_popup": "src/popup.html",
-    "default_title": "StratTrader"
+    "default_title": "StratTrader Co-Pilot",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png"
+    }
   },
   "content_scripts": [
     {
       "matches": [
-        "https://stratlords.online/app/*"
+        "https://stratlords.online/*"
       ],
       "js": [
         "src/config.js",
