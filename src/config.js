@@ -2,8 +2,54 @@
 (function initStratTraderConfig(root) {
   "use strict";
 
+  // Unified cross-browser WebExtension API bridge (Firefox `browser.*` + Chromium `chrome.*`)
+  const rawExt =
+    typeof globalThis.browser !== "undefined" && globalThis.browser?.runtime
+      ? globalThis.browser
+      : typeof globalThis.chrome !== "undefined" && globalThis.chrome?.runtime
+      ? globalThis.chrome
+      : null;
+
+  const EXT_STORAGE = {
+    get(keys, cb) {
+      if (!rawExt?.storage?.local) {
+        cb({});
+        return;
+      }
+      try {
+        let called = false;
+        const done = (res) => {
+          if (!called) {
+            called = true;
+            cb(res || {});
+          }
+        };
+        const maybePromise = rawExt.storage.local.get(keys, done);
+        if (maybePromise && typeof maybePromise.then === "function") {
+          maybePromise.then(done).catch(() => done({}));
+        }
+      } catch {
+        cb({});
+      }
+    },
+    set(obj) {
+      if (!rawExt?.storage?.local) return;
+      try {
+        rawExt.storage.local.set(obj);
+      } catch {
+        // ignore quota/private-mode errors
+      }
+    }
+  };
+
+  root.STRAT_EXT = Object.freeze({
+    raw: rawExt,
+    storage: EXT_STORAGE
+  });
+
   root.STRAT_CONFIG = Object.freeze({
-    VERSION: "0.2.0",
+    VERSION: "0.3.0",
+    CAMPAIGN_ID: "main",
     SUPABASE_URL: "https://bgltfnjvlrnvysacmajf.supabase.co",
     SUPABASE_ANON_KEY: "sb_publishable_JoT6G7EtLcm2vaDv799FUA_I_TxJ7QJ",
     AUTH_STORAGE_KEY: "sb-bgltfnjvlrnvysacmajf-auth-token",
@@ -18,6 +64,30 @@
       minDemandRatio: 0.0,
       overrideBudget: "", // "" = use live carried_gold
       useOwnSpeed: true
+    },
+    DEFAULT_ARMY_PLAN: {
+      subMode: "squad", // squad | catalog
+      budget: "", // "" = use live carried_gold
+      combatFocus: "balanced", // balanced | antiArmor | budgetMass | elite
+      useOwnedGear: true,
+      includeRecruits: false,
+      addTent: false,
+      addCart: false,
+      roles: {
+        infantryShield: { count: 10, maxVigor: 4 },
+        shock2H: { count: 3, maxVigor: 5 },
+        pikemen: { count: 2, maxVigor: 4 },
+        archers: { count: 5, maxVigor: 3 },
+        crossbowmen: { count: 0, maxVigor: 4 },
+        cavalry: { count: 0, maxVigor: 6 }
+      },
+      catalogFilter: {
+        category: "one_handed",
+        maxPrice: 30,
+        damageType: "all", // all | blunt | pierce | cut
+        maxVigor: 6,
+        addQty: 5
+      }
     }
   });
 })(globalThis);

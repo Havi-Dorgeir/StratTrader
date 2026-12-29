@@ -1,4 +1,4 @@
-/* StratTrader v0.2.0 Overlay — StratLords dark bronze & gold ledger theme */
+/* StratTrader v0.3.0 Overlay — StratLords dark bronze & gold ledger theme */
 #st-toggle-btn {
   position: fixed;
   right: 18px;
@@ -49,10 +49,10 @@
 
 #st-drawer {
   position: fixed;
-  top: 60px;
+  top: 58px;
   right: 14px;
-  bottom: 62px;
-  width: 436px;
+  bottom: 60px;
+  width: 454px;
   max-width: calc(100vw - 28px);
   z-index: 99995;
   display: flex;
@@ -147,7 +147,7 @@
 
 .st-stats-bar {
   display: grid;
-  grid-template-columns: 1.25fr 1fr 0.75fr 0.85fr;
+  grid-template-columns: 1.2fr 0.95fr 0.75fr 0.9fr;
   gap: 6px;
   padding: 7px 12px;
   background: rgba(16, 12, 8, 0.9);
@@ -185,12 +185,12 @@
 
 .st-tab {
   flex: 1;
-  padding: 8px 4px;
+  padding: 8px 3px;
   border: none;
   border-bottom: 2px solid transparent;
   background: transparent;
   color: #b7a386;
-  font-size: 11px;
+  font-size: 10.8px;
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
@@ -204,6 +204,32 @@
   color: #f5da9f;
   border-bottom-color: #d6a95d;
   background: rgba(214, 169, 93, 0.09);
+}
+
+.st-subtabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+  background: rgba(16, 12, 8, 0.7);
+  padding: 4px;
+  border-radius: 7px;
+  border: 1px solid rgba(214, 169, 93, 0.18);
+}
+
+.st-subtab {
+  padding: 5px 8px;
+  border-radius: 5px;
+  border: none;
+  background: transparent;
+  color: #b7a386;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.st-subtab.st-active {
+  background: rgba(214, 169, 93, 0.2);
+  color: #f5da9f;
 }
 
 .st-body {
@@ -251,7 +277,7 @@
 }
 
 .st-route-title {
-  font-size: 12.5px;
+  font-size: 12.3px;
   font-weight: 700;
   color: #f8ebd2;
 }
@@ -354,11 +380,65 @@
   background: linear-gradient(90deg, #b88a44, #6ee7a0);
 }
 
+.st-grid-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.st-role-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.st-role-row {
+  display: grid;
+  grid-template-columns: 1fr 56px 56px;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+}
+
+.st-role-row input,
+.st-role-row select {
+  padding: 3px 5px;
+  border-radius: 5px;
+  border: 1px solid rgba(214, 169, 93, 0.3);
+  background: #150f0a;
+  color: #f4e6c9;
+  font-size: 11px;
+  text-align: center;
+}
+
+.st-class-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px 8px;
+  font-size: 11px;
+  margin-top: 2px;
+}
+
+.st-class-pill {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 3px 6px;
+  border-radius: 5px;
+  background: rgba(18, 13, 9, 0.55);
+  border: 1px solid rgba(214, 169, 93, 0.14);
+}
+
+.st-class-pill.st-has-units {
+  border-color: rgba(110, 231, 160, 0.4);
+  background: rgba(26, 40, 28, 0.5);
+}
+
 .st-field {
   display: flex;
   flex-direction: column;
   gap: 3px;
-  font-size: 11.5px;
+  font-size: 11px;
 }
 
 .st-field label {
@@ -367,20 +447,21 @@
 }
 
 .st-field select,
-.st-field input[type="number"] {
-  padding: 6px 8px;
+.st-field input[type="number"],
+.st-field input[type="text"] {
+  padding: 5px 7px;
   border-radius: 6px;
   border: 1px solid rgba(214, 169, 93, 0.35);
   background: #150f0a;
   color: #f4e6c9;
-  font-size: 12px;
+  font-size: 11.5px;
 }
 
 .st-checkbox {
   display: flex;
   align-items: center;
-  gap: 8px;
-  font-size: 11.5px;
+  gap: 7px;
+  font-size: 11.2px;
   color: #e4d5bc;
   cursor: pointer;
 }
@@ -396,6 +477,15 @@
   border: 1px solid rgba(96, 165, 250, 0.4);
   background: rgba(30, 58, 138, 0.25);
   color: #bfdbfe;
+  border-radius: 8px;
+  padding: 7px 9px;
+  font-size: 11px;
+}
+
+.st-success {
+  border: 1px solid rgba(110, 231, 160, 0.45);
+  background: rgba(20, 83, 45, 0.32);
+  color: #bbf7d0;
   border-radius: 8px;
   padding: 7px 9px;
   font-size: 11px;

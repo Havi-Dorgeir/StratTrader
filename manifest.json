@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "StratTrader — StratLords Market Co-Pilot",
-  "version": "0.2.0",
-  "description": "Точный read-only анализатор рынка StratLords: точные формулы Stock surcharge / Demand discount, граф дорог, цепочки A→B→C, сырьё деревень и PvP-радар.",
+  "name": "StratTrader — StratLords Trade & Army Co-Pilot",
+  "version": "0.3.0",
+  "description": "Read-only штурман торговли и конструктор билдов армии для StratLords: точные цены рынка, маршруты, боеготовность по классам и подбор закупки экипировки.",
   "icons": {
     "16": "icons/icon16.png",
     "48": "icons/icon48.png",
@@ -31,6 +31,7 @@
       "js": [
         "src/config.js",
         "src/optimizer.js",
+        "src/armyBuilder.js",
         "src/content.js"
       ],
       "css": [
