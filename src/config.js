@@ -48,7 +48,7 @@
   });
 
   root.STRAT_CONFIG = Object.freeze({
-    VERSION: "0.3.0",
+    VERSION: "0.4.0",
     CAMPAIGN_ID: "main",
     SUPABASE_URL: "https://bgltfnjvlrnvysacmajf.supabase.co",
     SUPABASE_ANON_KEY: "sb_publishable_JoT6G7EtLcm2vaDv799FUA_I_TxJ7QJ",
@@ -71,8 +71,24 @@
       combatFocus: "balanced", // balanced | antiArmor | budgetMass | elite
       useOwnedGear: true,
       includeRecruits: false,
-      addTent: false,
-      addCart: false,
+      autoScaleToBudget: true,
+      doubleAmmo: false,
+      infantryThrown: false,
+      weights: {
+        dps: 100, // 50..200%
+        speedReach: 100, // 50..200%
+        accuracyAmmo: 100, // 50..200%
+        armor: 100 // 50..200%
+      },
+      support: {
+        tent: 0,
+        cart: 0,
+        barricade: 0,
+        stakes: 0,
+        ladder6: 0,
+        ladder12: 0,
+        donkey: 0
+      },
       roles: {
         infantryShield: { count: 10, maxVigor: 4 },
         shock2H: { count: 3, maxVigor: 5 },
@@ -83,8 +99,9 @@
       },
       catalogFilter: {
         category: "one_handed",
-        maxPrice: 30,
+        maxPrice: 40,
         damageType: "all", // all | blunt | pierce | cut
+        sortBy: "pareto", // pareto | rawPower | valuePerGold | cheapest
         maxVigor: 6,
         addQty: 5
       }

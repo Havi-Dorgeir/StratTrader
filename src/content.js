@@ -16,6 +16,7 @@
   const state = {
     open: false,
     tab: "routes", // routes | chains | local | army | inventory | settings
+    advancedOpen: false,
     loading: false,
     error: "",
     notice: "",
@@ -164,10 +165,6 @@
     }
   }
 
-  /**
-   * Dynamically discover and parse `/_spa/assets/military-market-damage-types-*.js`
-   * without hardcoded Vite hashes and without `eval` (CSP-safe in Firefox & Chromium!).
-   */
   async function fetchCraftedMeleeDamageMap() {
     if (state.meleeDamageMap) return state.meleeDamageMap;
     try {
@@ -261,6 +258,8 @@
         state.armyPlan = {
           ...base,
           ...saved,
+          weights: { ...base.weights, ...(saved.weights || {}) },
+          support: { ...base.support, ...(saved.support || {}) },
           roles: { ...base.roles, ...(saved.roles || {}) },
           catalogFilter: { ...base.catalogFilter, ...(saved.catalogFilter || {}) }
         };
@@ -377,7 +376,8 @@
     state.computed.catalogRanking = ARMY.rankCatalogForBudget(
       catalog,
       state.armyPlan.catalogFilter,
-      state.armyPlan.combatFocus
+      state.armyPlan.combatFocus,
+      state.armyPlan.weights
     );
   }
 
@@ -567,10 +567,6 @@
     }
   }
 
-  /**
-   * Save a shopping list directly into StratLords' native Equipment Market preset storage!
-   * Format in EquipmentDrawer.js: `stratlords.equipment-presets.v1:main:<userId>` -> `[{ name, lines: [[item_key, qty], ...] }]`
-   */
   function saveToNativeGamePreset(presetName, lines) {
     const userId = getUserId();
     if (!userId) {
@@ -607,7 +603,6 @@
     const nextRaw = JSON.stringify(filtered);
     window.localStorage.setItem(existingPresetKey, nextRaw);
 
-    // Notify any currently mounted EquipmentDrawer React component!
     try {
       window.dispatchEvent(
         new StorageEvent("storage", {
@@ -667,10 +662,13 @@
     render();
   }
 
-  function autoFitArmyPlanToCurrentSoldiers() {
+  /**
+   * 1-Click Ready Build for Casual Players ("⚡ Готовый билд по моим средствам"):
+   * Uses exact live gold, actual soldier headcount, subtracts owned gear, enables auto-scaling so it NEVER overflows wallet!
+   */
+  function runOneClickReadyBuildForWallet() {
     const n = Math.max(1, getCurrentSoldiers() || 20);
     const r = state.computed.readiness;
-    // Keep already-equipped classes and distribute remaining unequipped soldiers smartly (55% shield inf, 25% archers, 20% pike/2H)
     const cur = {
       infantryShield: 0,
       shock2H: 0,
@@ -701,10 +699,19 @@
     for (const k of Object.keys(cur)) {
       state.armyPlan.roles[k].count = cur[k];
     }
+    state.armyPlan.subMode = "squad";
+    state.armyPlan.budget = ""; // live wallet!
     state.armyPlan.useOwnedGear = true;
+    state.armyPlan.autoScaleToBudget = true;
+    state.armyPlan.includeRecruits = false;
+    state.armyPlan.weights = { dps: 100, speedReach: 100, accuracyAmmo: 100, armor: 100 };
+
     saveSettings();
     recomputeArmy();
-    state.successMsg = `Состав подстроен под ваш отряд (${n} солд.) с учётом уже имеющегося снаряжения на складе.`;
+    const opt = state.computed.armyOptimization;
+    state.successMsg = opt?.scaledDownNote
+      ? `Готово! ${opt.scaledDownNote} Нажмите «💾 В пресет (докупка)», чтобы загрузить корзину в игре.`
+      : `Готовый билд собран под ваши ${fmtGold(getLiveGold())} и ${n} солдат! Нажмите «💾 В пресет (докупка)».`;
     render();
   }
 
@@ -1013,7 +1020,7 @@
     return parts.join("");
   }
 
-  // ---- Render Helpers: Army Readiness & Loadout Builder ----
+  // ---- Render Helpers: Army Readiness, 1-Click Auto-Wallet & Flexible Calculator ----
   function renderReadinessCard() {
     const r = state.computed.readiness;
     if (!r) {
@@ -1058,15 +1065,79 @@
           </span>
         </div>
         <div class="st-muted">
-          На складе: Шлемы <strong>${p.head}</strong> · Броня <strong>${totalBody}</strong> (${p.bodyHeavy}Т/${p.bodyMedium}С/${p.bodyLight}Л) · Щиты <strong>${p.shield}</strong> · Оружие <strong>${totalWeap}</strong> · Кони/Сбруя <strong>${r.rawWarMounts}/${r.rawHarnesses}</strong>${p.packDonkey > 0 ? ` (+${p.packDonkey} осл.)` : ""}
+          Склад: Шлемы <strong>${p.head}</strong> · Броня <strong>${totalBody}</strong> (${p.bodyHeavy}Т/${p.bodyMedium}С/${p.bodyLight}Л) · Щиты <strong>${p.shield}</strong> · Оружие <strong>${totalWeap}</strong> · Кони/Сбруя <strong>${r.rawWarMounts}/${r.rawHarnesses}</strong>${p.siege > 0 ? ` · Саппорт <strong>${p.siege}</strong>` : ""}${p.packDonkey > 0 ? ` (+${p.packDonkey} осл.)` : ""}
         </div>
         ${bottlenecksHtml}
-        <div class="st-row" style="justify-content:flex-end;">
-          <button class="st-btn st-btn-xs st-btn-primary" id="st-autofit-army">
-            Подобрать докупку под отряд (${r.soldiers || 20} солд.)
-          </button>
-        </div>
+        <button class="st-btn st-btn-primary" id="st-oneclick-wallet" style="width:100%;margin-top:3px;padding:7px 10px;">
+          ⚡ Готовый билд по моим средствам (${r.soldiers || 20} солд. · ${fmtGold(getLiveGold())})
+        </button>
       </div>
+    `;
+  }
+
+  function renderAdvancedTuningDrawer(plan) {
+    const w = plan.weights || { dps: 100, speedReach: 100, accuracyAmmo: 100, armor: 100 };
+    const sup = plan.support || {};
+
+    const supportRows = ARMY.SUPPORT_SPECS.map((sp) => {
+      const catItem = state.data.catalog.find((i) => i.purchasable && sp.match(i));
+      const priceStr = catItem ? fmtGold(catItem.price) : "—";
+      const val = Math.max(0, Number(sup[sp.key]) || 0);
+      return `
+        <div class="st-support-row" title="${escapeHtml(sp.hint)}">
+          <span>${escapeHtml(sp.label)} <span class="st-muted">(${priceStr})</span></span>
+          <input type="number" min="0" max="50" step="1" data-support-key="${escapeHtml(sp.key)}" value="${val}" />
+        </div>
+      `;
+    }).join("");
+
+    return `
+      <details class="st-details" id="st-adv-details" ${state.advancedOpen ? "open" : ""}>
+        <summary>🎛 Гибкая настройка весов (ДПС/точность), боезапаса и саппорта</summary>
+        <div class="st-details-body">
+          <div class="st-row">
+            <span class="st-section-label">Веса характеристик в формуле</span>
+            <button type="button" class="st-btn st-btn-xs" id="st-reset-weights">Сброс 100%</button>
+          </div>
+          <div class="st-slider-row">
+            <span>ДПС и разовый урон</span>
+            <input type="range" min="50" max="200" step="10" data-weight-key="dps" value="${Number(w.dps) || 100}" />
+            <strong class="st-good-name">${Number(w.dps) || 100}%</strong>
+          </div>
+          <div class="st-slider-row">
+            <span>Скорость и длина оружия</span>
+            <input type="range" min="50" max="200" step="10" data-weight-key="speedReach" value="${Number(w.speedReach) || 100}" />
+            <strong class="st-good-name">${Number(w.speedReach) || 100}%</strong>
+          </div>
+          <div class="st-slider-row">
+            <span>Точность и запас стрел/болтов</span>
+            <input type="range" min="50" max="200" step="10" data-weight-key="accuracyAmmo" value="${Number(w.accuracyAmmo) || 100}" />
+            <strong class="st-good-name">${Number(w.accuracyAmmo) || 100}%</strong>
+          </div>
+          <div class="st-slider-row">
+            <span>Броня и живучесть</span>
+            <input type="range" min="50" max="200" step="10" data-weight-key="armor" value="${Number(w.armor) || 100}" />
+            <strong class="st-good-name">${Number(w.armor) || 100}%</strong>
+          </div>
+
+          <div class="st-section-label" style="margin-top:3px;">Боекомплект и поведение бюджета</div>
+          <label class="st-checkbox">
+            <input id="st-army-autoscale" type="checkbox" ${plan.autoScaleToBudget ? "checked" : ""} />
+            <span>Авто-масштаб числа бойцов, если кошелька не хватает на всех</span>
+          </label>
+          <label class="st-checkbox">
+            <input id="st-army-dblammo" type="checkbox" ${plan.doubleAmmo ? "checked" : ""} />
+            <span>2 колчана стрел / болтов каждому стрелку</span>
+          </label>
+          <label class="st-checkbox">
+            <input id="st-army-thrown" type="checkbox" ${plan.infantryThrown ? "checked" : ""} />
+            <span>Добавить метательное оружие пехоте</span>
+          </label>
+
+          <div class="st-section-label" style="margin-top:3px;">Саппорт, инженерка и вьючные животные (шт.)</div>
+          ${supportRows}
+        </div>
+      </details>
     `;
   }
 
@@ -1075,8 +1146,8 @@
     const opt = state.computed.armyOptimization;
     const taxNote =
       state.data.militaryMarket?.purchase_tax_percent != null
-        ? `Налог арсенала: ${state.data.militaryMarket.purchase_tax_percent}% (${state.data.militaryMarket.market_node_name || "город"})`
-        : "Базовые цены каталога (вне города)";
+        ? `Налог: ${state.data.militaryMarket.purchase_tax_percent}% (${state.data.militaryMarket.market_node_name || "город"})`
+        : "Базовые цены (вне города)";
 
     const tplBtns = ARMY.ARMY_TEMPLATES.map(
       (tpl) => `<button class="st-btn st-btn-xs" data-army-tpl="${escapeHtml(tpl.id)}">${escapeHtml(tpl.label)}</button>`
@@ -1092,7 +1163,7 @@
           <div class="st-role-row">
             <span>${escapeHtml(def.title)}</span>
             <input type="number" min="0" max="500" step="1" data-role-count="${escapeHtml(roleId)}" value="${Number(cfg.count) || 0}" title="Число бойцов" />
-            <select data-role-vigor="${escapeHtml(roleId)}" title="Макс. Vigor брони (штраф −10% скорости пешком за каждое недостающее очко Vigor)">
+            <select data-role-vigor="${escapeHtml(roleId)}" title="Макс. Vigor брони (−10% скорости пешком за каждое недостающее очко Vigor)">
               ${vigOpts}
             </select>
           </div>
@@ -1104,6 +1175,9 @@
     if (opt?.empty) {
       resultHtml = `<div class="st-empty">${escapeHtml(opt.message)}</div>`;
     } else if (opt) {
+      const scaleBanner = opt.scaledDownNote
+        ? `<div class="st-info">${escapeHtml(opt.scaledDownNote)}</div>`
+        : "";
       const warnHtml = opt.warnings.length
         ? `<div class="st-error">${opt.warnings.map(escapeHtml).join("<br/>")}</div>`
         : "";
@@ -1114,9 +1188,9 @@
             .map(
               (sl) => `
               <tr>
-                <td class="st-muted" style="width:74px;">${escapeHtml(sl.slotLabel)}</td>
+                <td class="st-muted" style="width:78px;">${escapeHtml(sl.slotLabel)}</td>
                 <td><strong>${escapeHtml(sl.item.name)}</strong> <span class="st-muted">(${escapeHtml(sl.summary)})</span></td>
-                <td style="text-align:right;white-space:nowrap;">${fmtGold(sl.item.price)}</td>
+                <td style="text-align:right;white-space:nowrap;">${fmtGold(sl.item.price * (sl.mult || 1))}</td>
               </tr>
             `
             )
@@ -1125,7 +1199,7 @@
           return `
             <div class="st-card">
               <div class="st-row">
-                <div class="st-route-title">${escapeHtml(rr.roleTitle)} ×${rr.count}</div>
+                <div class="st-route-title">${escapeHtml(rr.roleTitle)} ×${rr.count}${rr.count < rr.requestedCount ? ` <span class="st-muted">(из ${rr.requestedCount})</span>` : ""}</div>
                 <span class="st-good-name">${fmtGold(rr.kitUnitCost)}/боец <span class="st-muted">(Vig ${rr.actualVigor}/${rr.maxVigorCap})</span></span>
               </div>
               <table class="st-mini-table"><tbody>${itemRows}</tbody></table>
@@ -1133,6 +1207,32 @@
           `;
         })
         .join("");
+
+      const supportCard = opt.supportLines?.length
+        ? `
+          <div class="st-card">
+            <div class="st-row">
+              <div class="st-route-title">⛺ Саппорт и инженерное снаряжение</div>
+              <span class="st-good-name">${fmtGold(opt.supportBuyCost)}</span>
+            </div>
+            <table class="st-mini-table">
+              <tbody>
+                ${opt.supportLines
+                  .map(
+                    (s) => `
+                  <tr>
+                    <td>${escapeHtml(s.label)} — <strong>${escapeHtml(s.item.name)}</strong></td>
+                    <td style="text-align:right;">×${s.totalQty}${s.ownedUsed > 0 ? ` <span class="st-muted">(скл. ${s.ownedUsed})</span>` : ""}</td>
+                    <td style="text-align:right;">${fmtGold(s.buyCost)}</td>
+                  </tr>
+                `
+                  )
+                  .join("")}
+              </tbody>
+            </table>
+          </div>
+        `
+        : "";
 
       const toBuyLines = opt.shoppingList.filter((l) => l.buyQty > 0);
       const shopRows = toBuyLines
@@ -1152,6 +1252,7 @@
         .join("");
 
       resultHtml = `
+        ${scaleBanner}
         ${warnHtml}
         <div class="st-card ${!opt.overBudget ? "st-card-current" : "st-card-hostile"}">
           <div class="st-row">
@@ -1159,10 +1260,9 @@
             <span class="${opt.overBudget ? "st-loss" : "st-profit"}">К оплате: ${fmtGold(opt.totalSpend)}</span>
           </div>
           <div class="st-muted">
-            Снаряжение к докупке: <strong>${fmtGold(opt.gearBuyCost)}</strong> (полная цена комплектов: ${fmtGold(opt.fullKitValue)})
+            Экипировка к докупке: <strong>${fmtGold(opt.gearBuyCost)}</strong>${opt.supportBuyCost > 0 ? ` · Саппорт: <strong>${fmtGold(opt.supportBuyCost)}</strong>` : ""} (полная ценность: ${fmtGold(opt.fullKitValue)})
             ${opt.recruitCount > 0 ? `<br/>Найм солдат: +${opt.recruitCount} × ${fmtGold(opt.recruitUnitPrice)} = <strong>${fmtGold(opt.recruitCost)}</strong>` : ""}
-            ${opt.siegeCost > 0 ? `<br/>Осадное: <strong>${fmtGold(opt.siegeCost)}</strong>` : ""}
-            <br/>Остаток от бюджета: <strong>${fmtGold(opt.remainingGold)}</strong> · Содержание отряда: <strong>${opt.dailyUpkeepGold}g/день</strong> (первые 50 солд. бесплатно)
+            <br/>Остаток от бюджета: <strong>${fmtGold(opt.remainingGold)}</strong> · Содержание: <strong>${opt.dailyUpkeepGold}g/день</strong> (до 50 солд. = 0g)
           </div>
           <div class="st-row" style="gap:5px;margin-top:3px;">
             <input id="st-preset-name" type="text" maxlength="48" value="${escapeHtml(state.presetCustomName)}" style="flex:1;padding:4px 7px;border-radius:5px;border:1px solid rgba(214,169,93,0.35);background:#150f0a;color:#f4e6c9;font-size:11px;" placeholder="Имя пресета" />
@@ -1171,9 +1271,10 @@
           </div>
         </div>
         ${roleCards}
+        ${supportCard}
         <div class="st-card">
           <div class="st-row">
-            <strong>Список к закупке (${toBuyLines.length} поз.)</strong>
+            <strong>Сводный список покупок (${toBuyLines.length} поз.)</strong>
             <button id="st-copy-shop" class="st-btn st-btn-xs">📋 Копировать</button>
           </div>
           ${
@@ -1188,22 +1289,22 @@
     return `
       <div class="st-card">
         <div class="st-row">
-          <span class="st-section-label">Шаблоны состава</span>
+          <span class="st-section-label">Быстрые пресеты состава</span>
           <span class="st-muted">${escapeHtml(taxNote)}</span>
         </div>
         <div class="st-badges">${tplBtns}</div>
         <div class="st-grid-2">
           <div class="st-field">
-            <label for="st-army-budget">Бюджет на армию (g)</label>
+            <label for="st-army-budget">Бюджет (пусто = кошелёк ${fmtGold(getLiveGold())})</label>
             <input id="st-army-budget" type="number" min="0" step="50" placeholder="${Math.round(getLiveGold()) || 500}" value="${escapeHtml(plan.budget)}" />
           </div>
           <div class="st-field">
-            <label for="st-army-focus">Доктрина / Стиль боя</label>
+            <label for="st-army-focus">Доктрина боя</label>
             <select id="st-army-focus">
-              <option value="balanced" ${plan.combatFocus === "balanced" ? "selected" : ""}>Баланс (Цена/Статы)</option>
+              <option value="balanced" ${plan.combatFocus === "balanced" ? "selected" : ""}>Баланс (ДПС + Защита)</option>
               <option value="antiArmor" ${plan.combatFocus === "antiArmor" ? "selected" : ""}>Анти-броня (Blunt/Pierce)</option>
               <option value="budgetMass" ${plan.combatFocus === "budgetMass" ? "selected" : ""}>Дешёвое ополчение</option>
-              <option value="elite" ${plan.combatFocus === "elite" ? "selected" : ""}>Элита / Макс. защита</option>
+              <option value="elite" ${plan.combatFocus === "elite" ? "selected" : ""}>Элита / Макс. статы</option>
             </select>
           </div>
         </div>
@@ -1220,16 +1321,7 @@
           <input id="st-army-recruits" type="checkbox" ${plan.includeRecruits ? "checked" : ""} />
           <span>Заложить в бюджет найм недостающих солдат (${state.data.soldierPrices?.buy_unit_price ?? 30}g/солд.)</span>
         </label>
-        <div class="st-grid-2">
-          <label class="st-checkbox">
-            <input id="st-army-tent" type="checkbox" ${plan.addTent ? "checked" : ""} />
-            <span>+ Палатка хила (60g)</span>
-          </label>
-          <label class="st-checkbox">
-            <input id="st-army-cart" type="checkbox" ${plan.addCart ? "checked" : ""} />
-            <span>+ Телега спавна (100g)</span>
-          </label>
-        </div>
+        ${renderAdvancedTuningDrawer(plan)}
       </div>
       ${resultHtml}
     `;
@@ -1251,9 +1343,10 @@
             <div class="st-muted">${escapeHtml(r.summary)}</div>
             <div class="st-row">
               <div class="st-badges">
-                ${r.isPareto ? `<span class="st-badge st-badge-demand">★ ЛУЧШИЙ ЗА ЦЕНУ</span>` : ""}
-                <span class="st-badge">Рейтинг ${r.score.toFixed(1)}</span>
-                ${r.item.ownedQty > 0 ? `<span class="st-badge st-badge-here">На складе: ${r.item.ownedQty}</span>` : ""}
+                ${r.isPareto ? `<span class="st-badge st-badge-demand">★ ПАРЕТО-ОПТИМУМ</span>` : ""}
+                <span class="st-badge">Оценка ${r.score.toFixed(1)}</span>
+                <span class="st-badge">КПД/g ${r.valuePerGold.toFixed(1)}</span>
+                ${r.item.ownedQty > 0 ? `<span class="st-badge st-badge-here">Склад: ${r.item.ownedQty}</span>` : ""}
               </div>
               <button class="st-btn st-btn-xs st-btn-primary" data-add-item-key="${escapeHtml(r.item.itemKey)}" data-add-item-name="${escapeHtml(r.item.name)}">
                 + В пресет ×${Math.max(1, Number(cf.addQty) || 1)}
@@ -1269,28 +1362,42 @@
       <div class="st-card">
         <div class="st-grid-2">
           <div class="st-field">
-            <label for="st-cat-slot">Категория</label>
+            <label for="st-cat-slot">Категория снаряжения</label>
             <select id="st-cat-slot">
-              <option value="one_handed" ${cf.category === "one_handed" ? "selected" : ""}>Одноручное (1H)</option>
-              <option value="two_handed" ${cf.category === "two_handed" ? "selected" : ""}>Двуручное (2H)</option>
-              <option value="polearm" ${cf.category === "polearm" ? "selected" : ""}>Пики / Древковое</option>
-              <option value="bow" ${cf.category === "bow" ? "selected" : ""}>Луки</option>
-              <option value="crossbow" ${cf.category === "crossbow" ? "selected" : ""}>Арбалеты</option>
-              <option value="shield" ${cf.category === "shield" ? "selected" : ""}>Щиты</option>
+              <option value="one_handed" ${cf.category === "one_handed" ? "selected" : ""}>Одноручное (ДПС/длина)</option>
+              <option value="two_handed" ${cf.category === "two_handed" ? "selected" : ""}>Двуручное (ДПС/длина)</option>
+              <option value="polearm" ${cf.category === "polearm" ? "selected" : ""}>Пики и алебарды</option>
+              <option value="bow" ${cf.category === "bow" ? "selected" : ""}>Луки (ДПС/точность)</option>
+              <option value="arrows" ${cf.category === "arrows" ? "selected" : ""}>Стрелы (урон колчана/шт/g)</option>
+              <option value="crossbow" ${cf.category === "crossbow" ? "selected" : ""}>Арбалеты (ДПС/точность)</option>
+              <option value="bolts" ${cf.category === "bolts" ? "selected" : ""}>Болты (урон колчана/шт/g)</option>
+              <option value="thrown" ${cf.category === "thrown" ? "selected" : ""}>Метательное оружие</option>
+              <option value="shield" ${cf.category === "shield" ? "selected" : ""}>Щиты (HP/размер)</option>
               <option value="head" ${cf.category === "head" ? "selected" : ""}>Шлемы</option>
-              <option value="body" ${cf.category === "body" ? "selected" : ""}>Броня корпуса</option>
+              <option value="body" ${cf.category === "body" ? "selected" : ""}>Нагрудная броня</option>
               <option value="armor_other" ${cf.category === "armor_other" ? "selected" : ""}>Перчатки / Обувь / Плечи</option>
-              <option value="mounts" ${cf.category === "mounts" ? "selected" : ""}>Боевые кони</option>
+              <option value="mounts" ${cf.category === "mounts" ? "selected" : ""}>Боевые кони и верблюды</option>
+              <option value="horse_armour" ${cf.category === "horse_armour" ? "selected" : ""}>Сёдла и конская броня</option>
+              <option value="support_all" ${cf.category === "support_all" ? "selected" : ""}>Саппорт, осада и ослы</option>
             </select>
           </div>
           <div class="st-field">
-            <label for="st-cat-price">Макс. цена за 1 шт. (g)</label>
-            <input id="st-cat-price" type="number" min="1" max="500" step="2" value="${Number(cf.maxPrice) || 30}" />
+            <label for="st-cat-sort">Сортировка сравнения</label>
+            <select id="st-cat-sort">
+              <option value="pareto" ${cf.sortBy === "pareto" ? "selected" : ""}>★ Лучшие по Парето</option>
+              <option value="rawPower" ${cf.sortBy === "rawPower" ? "selected" : ""}>Макс. ДПС / Мощь / Защита</option>
+              <option value="valuePerGold" ${cf.sortBy === "valuePerGold" ? "selected" : ""}>Макс. выгода на 1g (КПД/g)</option>
+              <option value="cheapest" ${cf.sortBy === "cheapest" ? "selected" : ""}>Самые дешёвые</option>
+            </select>
           </div>
         </div>
         <div class="st-grid-2">
           <div class="st-field">
-            <label for="st-cat-dmg">Тип урона</label>
+            <label for="st-cat-price">Макс. цена за 1 шт. (g)</label>
+            <input id="st-cat-price" type="number" min="1" max="1000" step="2" value="${Number(cf.maxPrice) || 40}" />
+          </div>
+          <div class="st-field">
+            <label for="st-cat-dmg">Фильтр типа урона</label>
             <select id="st-cat-dmg">
               <option value="all" ${cf.damageType === "all" ? "selected" : ""}>Любой урон</option>
               <option value="blunt" ${cf.damageType === "blunt" ? "selected" : ""}>Дробящий (Blunt — анти-латы)</option>
@@ -1298,16 +1405,19 @@
               <option value="cut" ${cf.damageType === "cut" ? "selected" : ""}>Рубящий (Cut)</option>
             </select>
           </div>
+        </div>
+        <div class="st-grid-2">
           <div class="st-field">
-            <label for="st-cat-vig">Макс. Vigor / Кол-во в пресет</label>
-            <div style="display:grid;grid-template-columns:1fr 58px;gap:4px;">
-              <select id="st-cat-vig">
-                ${[1, 2, 3, 4, 5, 6]
-                  .map((v) => `<option value="${v}" ${Number(cf.maxVigor) === v ? "selected" : ""}>Vig ≤ ${v}</option>`)
-                  .join("")}
-              </select>
-              <input id="st-cat-qty" type="number" min="1" max="200" value="${Number(cf.addQty) || 5}" title="По сколько штук добавлять в пресет" />
-            </div>
+            <label for="st-cat-vig">Лимит Vigor (для брони)</label>
+            <select id="st-cat-vig">
+              ${[1, 2, 3, 4, 5, 6]
+                .map((v) => `<option value="${v}" ${Number(cf.maxVigor) === v ? "selected" : ""}>Vigor ≤ ${v}</option>`)
+                .join("")}
+            </select>
+          </div>
+          <div class="st-field">
+            <label for="st-cat-qty">Кол-во для кнопки «+ В пресет»</label>
+            <input id="st-cat-qty" type="number" min="1" max="200" value="${Number(cf.addQty) || 5}" />
           </div>
         </div>
       </div>
@@ -1328,7 +1438,7 @@
       ${renderReadinessCard()}
       <div class="st-subtabs">
         <button class="st-subtab ${sub === "squad" ? "st-active" : ""}" data-army-sub="squad">Конструктор отряда</button>
-        <button class="st-subtab ${sub === "catalog" ? "st-active" : ""}" data-army-sub="catalog">Топ оружия и брони</button>
+        <button class="st-subtab ${sub === "catalog" ? "st-active" : ""}" data-army-sub="catalog">Калькулятор предметов</button>
       </div>
       ${sub === "catalog" ? renderCatalogSubTab() : renderSquadBuilderSubTab()}
     `;
@@ -1469,7 +1579,7 @@
       </div>
       <div class="st-card">
         <div class="st-muted">
-          <strong>StratTrader v${escapeHtml(CFG.VERSION)}:</strong> поддерживает Chromium (Opera GX, Chrome, Edge, Brave, Яндекс) и Firefox. Все действия <em>read-only</em>; пресеты снаряжения записываются в штатный локальный формат корзины самой игры. Горячая клавиша: <strong>Alt+T</strong>.
+          <strong>StratTrader v${escapeHtml(CFG.VERSION)}:</strong> поддерживает Chromium (Opera GX, Chrome, Edge, Brave, Яндекс) и Firefox. Режим <em>read-only</em>; пресеты снаряжения записываются в штатный формат корзины игры. Горячая клавиша: <strong>Alt+T</strong>.
         </div>
       </div>
     `;
@@ -1507,6 +1617,10 @@
     syncRouteVisibility();
     drawer.classList.toggle("st-hidden", !state.open || !isAppRoute());
     if (!state.open || !isAppRoute()) return;
+
+    // Preserve scroll position of drawer body across re-renders
+    const prevBody = drawer.querySelector(".st-body");
+    const prevScroll = prevBody ? prevBody.scrollTop : 0;
 
     const liveGold = getLiveGold();
     const budget = getEffectiveBudget();
@@ -1564,6 +1678,9 @@
       </div>
     `;
 
+    const newBody = drawer.querySelector(".st-body");
+    if (newBody && prevScroll > 0) newBody.scrollTop = prevScroll;
+
     drawer.querySelector("#st-refresh-btn")?.addEventListener("click", () => refreshMarket(true));
     drawer.querySelector("#st-close-btn")?.addEventListener("click", () => {
       state.open = false;
@@ -1597,7 +1714,40 @@
     });
 
     // Army bindings
-    drawer.querySelector("#st-autofit-army")?.addEventListener("click", autoFitArmyPlanToCurrentSoldiers);
+    drawer.querySelector("#st-oneclick-wallet")?.addEventListener("click", runOneClickReadyBuildForWallet);
+
+    drawer.querySelector("#st-adv-details")?.addEventListener("toggle", (e) => {
+      state.advancedOpen = e.currentTarget.open;
+    });
+
+    drawer.querySelector("#st-reset-weights")?.addEventListener("click", () => {
+      state.armyPlan.weights = { dps: 100, speedReach: 100, accuracyAmmo: 100, armor: 100 };
+      saveSettings();
+      recomputeArmy();
+      render();
+    });
+
+    drawer.querySelectorAll("[data-weight-key]").forEach((inp) => {
+      inp.addEventListener("change", (e) => {
+        const k = inp.dataset.weightKey;
+        if (!state.armyPlan.weights) state.armyPlan.weights = { dps: 100, speedReach: 100, accuracyAmmo: 100, armor: 100 };
+        state.armyPlan.weights[k] = Math.max(50, Math.min(200, Number(e.target.value) || 100));
+        saveSettings();
+        recomputeArmy();
+        render();
+      });
+    });
+
+    drawer.querySelectorAll("[data-support-key]").forEach((inp) => {
+      inp.addEventListener("change", (e) => {
+        const k = inp.dataset.supportKey;
+        if (!state.armyPlan.support) state.armyPlan.support = {};
+        state.armyPlan.support[k] = Math.max(0, Math.min(50, Math.floor(Number(e.target.value) || 0)));
+        saveSettings();
+        recomputeArmy();
+        render();
+      });
+    });
 
     drawer.querySelectorAll("[data-army-sub]").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -1617,6 +1767,9 @@
           if (state.armyPlan.roles[rKey]) state.armyPlan.roles[rKey].count = cnt;
         }
         if (tpl.focus) state.armyPlan.combatFocus = tpl.focus;
+        if (tpl.support) {
+          state.armyPlan.support = { ...state.armyPlan.support, ...tpl.support };
+        }
         saveSettings();
         recomputeArmy();
         render();
@@ -1671,18 +1824,24 @@
     bindArmyControl("#st-army-recruits", (el) => {
       state.armyPlan.includeRecruits = el.checked;
     });
-    bindArmyControl("#st-army-tent", (el) => {
-      state.armyPlan.addTent = el.checked;
+    bindArmyControl("#st-army-autoscale", (el) => {
+      state.armyPlan.autoScaleToBudget = el.checked;
     });
-    bindArmyControl("#st-army-cart", (el) => {
-      state.armyPlan.addCart = el.checked;
+    bindArmyControl("#st-army-dblammo", (el) => {
+      state.armyPlan.doubleAmmo = el.checked;
+    });
+    bindArmyControl("#st-army-thrown", (el) => {
+      state.armyPlan.infantryThrown = el.checked;
     });
 
     bindArmyControl("#st-cat-slot", (el) => {
       state.armyPlan.catalogFilter.category = el.value;
     });
+    bindArmyControl("#st-cat-sort", (el) => {
+      state.armyPlan.catalogFilter.sortBy = el.value;
+    });
     bindArmyControl("#st-cat-price", (el) => {
-      state.armyPlan.catalogFilter.maxPrice = Math.max(1, Number(el.value) || 30);
+      state.armyPlan.catalogFilter.maxPrice = Math.max(1, Number(el.value) || 40);
     });
     bindArmyControl("#st-cat-dmg", (el) => {
       state.armyPlan.catalogFilter.damageType = el.value;

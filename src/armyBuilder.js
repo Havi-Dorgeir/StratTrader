@@ -41,9 +41,58 @@
     horse_armour: "body_armor"
   };
 
-  /**
-   * Clean Bannerlord localization tags (`{=xyz}`, `{@Plural}`) from item names.
-   */
+  const SUPPORT_SPECS = Object.freeze([
+    {
+      key: "tent",
+      label: "⛺ Палатка лечения",
+      hint: "2 слота · лечит 1 HP/с в 6м (до 90% HP)",
+      slotsUsed: 2,
+      match: (it) => it.deployable === "tent" || it.bannerlordId === "strategus_tent_kit"
+    },
+    {
+      key: "cart",
+      label: "🛒 Телега спавна",
+      hint: "2 слота · передовая точка возрождения (1000 HP)",
+      slotsUsed: 2,
+      match: (it) => it.deployable === "cart" || it.bannerlordId === "strategus_cart_kit"
+    },
+    {
+      key: "barricade",
+      label: "🪵 Баррикада",
+      hint: "1 слот · укрытие от стрел (200 HP, до 15 шт.)",
+      slotsUsed: 1,
+      match: (it) => it.deployable === "barricade" || it.bannerlordId === "strategus_barricade_kit"
+    },
+    {
+      key: "stakes",
+      label: "🚧 Колья анти-кава",
+      hint: "1 слот · останавливает кавалерию (200 HP)",
+      slotsUsed: 1,
+      match: (it) => it.deployable === "stakes" || it.bannerlordId === "strategus_stakes_kit"
+    },
+    {
+      key: "ladder6",
+      label: "🪜 Лестница 6 м",
+      hint: "2 слота · лёгкий штурмовой трап",
+      slotsUsed: 2,
+      match: (it) => it.bannerlordId === "strategus_portable_ladder_6m" || it.lengthMetres === 6
+    },
+    {
+      key: "ladder12",
+      label: "🪜 Лестница 12 м",
+      hint: "2 слота · высокий крепостной трап",
+      slotsUsed: 2,
+      match: (it) => it.bannerlordId === "strategus_portable_ladder_12m" || it.lengthMetres === 12
+    },
+    {
+      key: "donkey",
+      label: "🫏 Вьючный осёл (карта)",
+      hint: "Не для боя · несёт 3 ед. груза или 1 пехотинца на карте",
+      slotsUsed: 0,
+      match: (it) => it.isDonkey
+    }
+  ]);
+
   function cleanItemName(name) {
     return String(name ?? "")
       .replace(/\{@Plural\}[\s\S]*$/, "")
@@ -51,10 +100,6 @@
       .trim();
   }
 
-  /**
-   * Compute exact StratLords Vigor requirement (1..6) for full movement speed on foot.
-   * Each missing Vigor point costs -10% foot speed!
-   */
   function computeVigor(item) {
     const gk = item?.group_key;
     const thresholds = VIGOR_THRESHOLDS[gk];
@@ -78,7 +123,6 @@
       return vig;
     }
 
-    // Shoulders formula from EquipmentDrawer.js
     const head = toNum(stats.head_armor, 0);
     const arm = toNum(stats.arm_armor, 0);
     const leg = toNum(stats.leg_armor, 0);
@@ -86,10 +130,6 @@
     return clamp(Math.round(raw), 1, 6);
   }
 
-  /**
-   * Classify melee weapon into `"one_handed"` | `"two_handed"` | `"polearm"`.
-   * Mirrors `EquipmentDrawer.js` `tn()`.
-   */
   function classifyMeleeSubType(item) {
     const stats = item.bannerlord_stats || {};
     for (const src of [stats.crafting_template, stats.weapon_class, item.bannerlord_item_type]) {
@@ -113,7 +153,10 @@
   }
 
   /**
-   * Normalize and enrich all ~1,017 military items with resolved crafted weapon stats (`meleeDamageMap`).
+   * Normalize all ~1,017 military items and precompute explicit combat metrics:
+   * - Multiplicative `estDps` (accounting for attack/reload cadence, accuracy, missile velocity, and armor pen)
+   * - Projectile `shotDmg`, `quiverTotalDmg`, `dmgPerGold`, `shotsPerGold`
+   * - Armor `effectiveArmor` and `armorPerGold`
    */
   function normalizeCatalog(rawItems, meleeDamageMap = null) {
     const out = [];
@@ -144,7 +187,9 @@
       let slotCategory = item.group_key || "";
       const bType = item.bannerlord_item_type || "";
 
-      if (bType === "Shield" || item.item_key === "shield") {
+      if (item.group_key === "siege_engines") {
+        slotCategory = "siege_engines";
+      } else if (bType === "Shield" || item.item_key === "shield") {
         slotCategory = "shield";
       } else if (bType === "Bow" || item.item_key === "bow" || item.item_key === "longbow") {
         slotCategory = "bow";
@@ -183,9 +228,74 @@
       const mountManeuver = toNum(rawStats.maneuver, 0);
       const mountCharge = toNum(rawStats.charge_damage, 0);
       const mountExtraHp = toNum(rawStats.extra_health, 0);
-      const familyType = toNum(rawStats.family_type, 1); // 1 = horse, 2 = camel
+      const familyType = toNum(rawStats.family_type, 1);
       const isDonkey = item.item_key === "stratlords_donkey" || /donkey/i.test(item.name || "");
       const isLightCrossbow = String(rawStats.item_usage || "") === "crossbow_light";
+      const deployable = rawStats.deployable || null;
+      const lengthMetres = toNum(rawStats.length_metres, 0);
+      const inventorySlots = toNum(rawStats.inventory_slots, deployable || lengthMetres ? 2 : 1);
+
+      // Compute explicit DPS / Ammo / Armor metrics for transparent comparison
+      const penFactor = (dt) => (dt === "blunt" ? 1.28 : dt === "pierce" ? 1.15 : 1.0);
+      let estDps = 0;
+      if (["one_handed", "two_handed", "polearm"].includes(slotCategory)) {
+        const swDps =
+          swingDmg > 0
+            ? swingDmg * penFactor(swingType) * Math.pow(Math.max(40, speedRating || 75) / 80, 1.12)
+            : 0;
+        const thDps =
+          thrustDmg > 0
+            ? thrustDmg * penFactor(thrustType || "pierce") * Math.pow(Math.max(40, thrustSpeed || speedRating || 78) / 80, 1.12)
+            : 0;
+        estDps = Math.round(Math.max(swDps, thDps) * 10) / 10;
+      } else if (slotCategory === "bow") {
+        // Bow cycle rate scales with speedRating; effective hit rate scales with accuracy & missileSpeed
+        const cycle = Math.pow(Math.max(35, speedRating || 70) / 75, 0.55);
+        const hitProb = Math.pow(Math.max(50, accuracy || 88) / 92, 1.35) * Math.pow(Math.max(45, missileSpeed || 72) / 75, 0.45);
+        estDps = Math.round(thrustDmg * 1.12 * cycle * hitProb * 10) / 10;
+      } else if (slotCategory === "crossbow") {
+        const cycle = Math.pow(Math.max(30, speedRating || 50) / 60, 0.5);
+        const hitProb = Math.pow(Math.max(55, accuracy || 85) / 92, 1.3) * Math.pow(Math.max(55, missileSpeed || 90) / 85, 0.45);
+        estDps = Math.round(thrustDmg * 1.18 * cycle * hitProb * 10) / 10;
+      } else if (slotCategory === "thrown") {
+        const hitProb = Math.pow(Math.max(50, accuracy || 80) / 90, 1.1) * Math.pow(Math.max(35, missileSpeed || 45) / 45, 0.4);
+        estDps = Math.round(thrustDmg * penFactor(thrustType || "pierce") * hitProb * 10) / 10;
+      }
+
+      // Projectile bundle economics (reference launcher: 58 dmg bow / 82 dmg crossbow)
+      let shotDmg = 0;
+      let quiverTotalDmg = 0;
+      let dmgPerGold = 0;
+      let shotsPerGold = 0;
+      if (slotCategory === "arrows" || slotCategory === "bolts") {
+        const refLauncher = slotCategory === "arrows" ? 58 : 82;
+        shotDmg = refLauncher + thrustDmg;
+        const shots = Math.max(1, stackAmount || (slotCategory === "arrows" ? 20 : 15));
+        quiverTotalDmg = shotDmg * shots;
+        dmgPerGold = price > 0 ? Math.round(quiverTotalDmg / price) : 0;
+        shotsPerGold = price > 0 ? Math.round((shots / price) * 10) / 10 : 0;
+      } else if (slotCategory === "thrown") {
+        shotDmg = thrustDmg;
+        const shots = Math.max(1, stackAmount || 3);
+        quiverTotalDmg = shotDmg * shots;
+        dmgPerGold = price > 0 ? Math.round(quiverTotalDmg / price) : 0;
+        shotsPerGold = price > 0 ? Math.round((shots / price) * 10) / 10 : 0;
+      }
+
+      const effectiveArmor =
+        slotCategory === "head"
+          ? headArmor * 1.3
+          : slotCategory === "body"
+          ? bodyArmor * 1.2 + armArmor * 0.65 + legArmor * 0.65
+          : slotCategory === "shoulders"
+          ? bodyArmor * 1.15 + headArmor * 0.8 + armArmor * 0.6
+          : slotCategory === "hands"
+          ? armArmor * 1.15
+          : slotCategory === "feet"
+          ? legArmor * 1.15
+          : slotCategory === "horse_armour"
+          ? bodyArmor * 1.2
+          : 0;
 
       out.push({
         itemKey: item.item_key,
@@ -225,110 +335,161 @@
         familyType,
         isDonkey,
         isLightCrossbow,
-        deployable: rawStats.deployable || null
+        deployable,
+        lengthMetres,
+        inventorySlots,
+        estDps,
+        dpsPerGold: price > 0 && estDps > 0 ? Math.round((estDps / price) * 10) / 10 : 0,
+        shotDmg,
+        quiverTotalDmg,
+        dmgPerGold,
+        shotsPerGold,
+        effectiveArmor: Math.round(effectiveArmor * 10) / 10,
+        armorPerGold: price > 0 && effectiveArmor > 0 ? Math.round((effectiveArmor / price) * 10) / 10 : 0
       });
     }
     return out;
   }
 
+  function resolveWeights(customWeights) {
+    return {
+      dps: clamp(toNum(customWeights?.dps, 100), 25, 250) / 100,
+      speedReach: clamp(toNum(customWeights?.speedReach, 100), 25, 250) / 100,
+      accuracyAmmo: clamp(toNum(customWeights?.accuracyAmmo, 100), 25, 250) / 100,
+      armor: clamp(toNum(customWeights?.armor, 100), 25, 250) / 100
+    };
+  }
+
   /**
-   * Score an item's combat effectiveness for a specific slot and combat focus.
-   * Grounded in real Bannerlord / Warlords multiplayer mechanics:
-   * - Blunt damage ignores heavy armor soak far better than Cut; Pierce excels on thrusts/lances/bolts.
-   * - Weapon speed & reach determine initiative in group melee.
-   * - Head & Body armor carry the highest hit-probability weight.
+   * Multiplicative & customizable combat effectiveness score!
+   * Combines true DPS, weapon cadence & reach, accuracy & projectile sustainability, and armor protection,
+   * scaled by user's custom calculator sliders (`weights`).
    */
-  function scoreItem(it, focus = "balanced", roleHint = "") {
+  function scoreItem(it, focus = "balanced", roleHint = "", customWeights = null) {
+    const w = resolveWeights(customWeights);
     const antiArmor = focus === "antiArmor";
     const dmgMult = (dType) => {
-      if (dType === "blunt") return antiArmor ? 1.55 : 1.24;
-      if (dType === "pierce") return antiArmor ? 1.32 : 1.14;
-      return 1.0;
+      if (dType === "blunt") return antiArmor ? 1.58 : 1.26;
+      if (dType === "pierce") return antiArmor ? 1.34 : 1.15;
+      return antiArmor ? 0.86 : 1.0;
     };
 
     switch (it.slotCategory) {
       case "head":
-        return it.headArmor * 1.3 - it.weight * 0.15;
       case "body":
-        return it.bodyArmor * 1.2 + it.armArmor * 0.65 + it.legArmor * 0.65 - it.weight * 0.08;
       case "shoulders":
-        return it.bodyArmor * 1.15 + it.headArmor * 0.8 + it.armArmor * 0.6 - it.weight * 0.1;
       case "hands":
-        return it.armArmor * 1.15 - it.weight * 0.1;
       case "feet":
-        return it.legArmor * 1.15 - it.weight * 0.1;
+        return Math.max(0, (it.effectiveArmor - it.weight * 0.08) * w.armor);
+
       case "shield":
-        return it.shieldHp * 0.22 + it.weaponLength * 0.22 + it.speedRating * 0.18 + it.bodyArmor * 0.8;
+        return (
+          (it.shieldHp * 0.22 + it.bodyArmor * 0.9) * w.armor +
+          (it.weaponLength * 0.22 + it.speedRating * 0.2) * w.speedReach
+        );
+
       case "one_handed": {
-        const sw = it.swingDmg * dmgMult(it.swingType);
-        const th = it.thrustDmg * dmgMult(it.thrustType);
-        const bestHit = Math.max(sw, th * 1.05);
-        if (bestHit <= 0) return 0;
-        const versatility = sw > 0 && th > 0 ? 4 : 0;
-        return bestHit * 1.05 + it.speedRating * 0.42 + it.weaponLength * 0.18 + versatility;
+        const sw = it.swingDmg * dmgMult(it.swingType) * Math.pow(Math.max(40, it.speedRating || 75) / 80, 0.85 * w.speedReach);
+        const th = it.thrustDmg * dmgMult(it.thrustType) * Math.pow(Math.max(40, it.thrustSpeed || it.speedRating || 78) / 80, 0.85 * w.speedReach);
+        const coreDps = Math.max(sw, th * 1.04);
+        if (coreDps <= 0) return 0;
+        const reachBonus = it.weaponLength * 0.22 * w.speedReach;
+        const versatility = sw > 0 && th > 0 ? 3.5 : 0;
+        return coreDps * 1.15 * w.dps + reachBonus + versatility;
       }
+
       case "two_handed": {
-        const sw = it.swingDmg * dmgMult(it.swingType);
-        const th = it.thrustDmg * dmgMult(it.thrustType);
-        const bestHit = Math.max(sw, th);
-        if (bestHit <= 0) return 0;
-        return bestHit * 1.15 + it.speedRating * 0.45 + it.weaponLength * 0.22;
+        const sw = it.swingDmg * dmgMult(it.swingType) * Math.pow(Math.max(40, it.speedRating || 72) / 78, 0.9 * w.speedReach);
+        const th = it.thrustDmg * dmgMult(it.thrustType) * Math.pow(Math.max(40, it.thrustSpeed || it.speedRating || 75) / 78, 0.9 * w.speedReach);
+        const coreDps = Math.max(sw, th);
+        if (coreDps <= 0) return 0;
+        return coreDps * 1.2 * w.dps + it.weaponLength * 0.26 * w.speedReach;
       }
+
       case "polearm": {
         if (roleHint === "cavalry") {
-          // Cavalry lance: reach (150..240) + pierce thrust damage
           if (it.thrustDmg <= 0 || it.weaponLength < 135) return 0;
-          return it.thrustDmg * dmgMult(it.thrustType || "pierce") * 1.2 + it.weaponLength * 0.35 + it.thrustSpeed * 0.25;
+          const thrustPower = it.thrustDmg * dmgMult(it.thrustType || "pierce") * w.dps;
+          const couchReach = (it.weaponLength * 0.38 + it.thrustSpeed * 0.25) * w.speedReach;
+          return thrustPower * 1.25 + couchReach;
         }
         if (roleHint === "pikemen") {
-          // Anti-cav pike / halberd: long reach >= 145
           if (it.weaponLength < 140) return 0;
           const th = it.thrustDmg * dmgMult(it.thrustType || "pierce") * 1.25;
-          const sw = it.swingDmg * dmgMult(it.swingType) * 0.95;
+          const sw = it.swingDmg * dmgMult(it.swingType) * 0.98;
           const best = Math.max(th, sw);
           if (best <= 0) return 0;
-          return best + it.weaponLength * 0.38 + Math.max(it.thrustSpeed, it.speedRating) * 0.25;
+          return best * w.dps + (it.weaponLength * 0.4 + Math.max(it.thrustSpeed, it.speedRating) * 0.25) * w.speedReach;
         }
         const best = Math.max(
           it.swingDmg * dmgMult(it.swingType),
           it.thrustDmg * dmgMult(it.thrustType || "pierce") * 1.1
         );
         if (best <= 0) return 0;
-        return best + it.weaponLength * 0.28 + Math.max(it.speedRating, it.thrustSpeed) * 0.3;
+        return best * w.dps + (it.weaponLength * 0.3 + Math.max(it.speedRating, it.thrustSpeed) * 0.28) * w.speedReach;
       }
+
       case "bow": {
         if (it.thrustDmg <= 0) return 0;
-        return it.thrustDmg * 1.35 + it.missileSpeed * 0.55 + it.accuracy * 0.45 + it.speedRating * 0.22;
+        const cadence = Math.pow(Math.max(35, it.speedRating || 70) / 75, 0.55 * w.speedReach);
+        const precision =
+          Math.pow(Math.max(50, it.accuracy || 88) / 92, 1.45 * w.accuracyAmmo) *
+          Math.pow(Math.max(45, it.missileSpeed || 72) / 75, 0.5 * w.accuracyAmmo);
+        return it.thrustDmg * 1.55 * w.dps * cadence * precision;
       }
-      case "arrows": {
-        return (it.thrustDmg + 1) * 9 + it.stackAmount * 1.4;
-      }
+
       case "crossbow": {
         if (it.thrustDmg <= 0) return 0;
-        const dmgW = antiArmor ? 1.5 : 1.25;
-        return it.thrustDmg * dmgW + it.missileSpeed * 0.5 + it.accuracy * 0.45 + it.speedRating * 0.2;
+        const penBoost = antiArmor ? 1.22 : 1.05;
+        const cadence = Math.pow(Math.max(30, it.speedRating || 50) / 58, 0.5 * w.speedReach);
+        const precision =
+          Math.pow(Math.max(55, it.accuracy || 85) / 92, 1.4 * w.accuracyAmmo) *
+          Math.pow(Math.max(55, it.missileSpeed || 90) / 85, 0.45 * w.accuracyAmmo);
+        return it.thrustDmg * 1.4 * penBoost * w.dps * cadence * precision;
       }
+
+      case "arrows":
       case "bolts": {
-        return (it.thrustDmg + 1) * 9.5 + it.stackAmount * 1.5;
+        // Balance per-shot Pierce damage (`thrustDmg`) AND total quiver capacity (`stackAmount`)!
+        // `w.dps` boosts high +damage piercing arrows/bolts; `w.accuracyAmmo` boosts large quiver stack_amount!
+        const bonusDmgTerm = (it.thrustDmg + 1.5) * 9.5 * (antiArmor ? 1.3 : 1.0) * w.dps;
+        const quiverSustTerm = Math.pow(Math.max(1, it.stackAmount), 0.85) * 3.1 * w.accuracyAmmo;
+        return bonusDmgTerm + quiverSustTerm;
       }
+
       case "thrown": {
         if (it.thrustDmg <= 0) return 0;
-        return it.thrustDmg * 0.8 + it.stackAmount * 5 + it.missileSpeed * 0.35;
+        const perHit = it.thrustDmg * dmgMult(it.thrustType || "pierce") * 0.75 * w.dps;
+        const countFactor = Math.pow(Math.max(1, it.stackAmount || 2), 0.75) * 8 * w.accuracyAmmo;
+        return perHit + countFactor + it.missileSpeed * 0.25 * w.speedReach;
       }
+
       case "mounts": {
-        if (it.isDonkey) return roleHint === "pack" ? 100 : 0; // never put combat cavalry on a Donkey!
-        return it.mountSpeed * 1.2 + Math.max(0, it.mountExtraHp) * 0.65 + it.mountCharge * 3.2 + it.mountManeuver * 0.45;
+        if (it.isDonkey) return roleHint === "pack" ? 100 : 0;
+        return (
+          (it.mountSpeed * 1.2 + it.mountManeuver * 0.45) * w.speedReach +
+          Math.max(0, it.mountExtraHp) * 0.7 * w.armor +
+          it.mountCharge * 3.4 * w.dps
+        );
       }
-      case "horse_armour": {
-        return it.bodyArmor * 2.2 + 5; // +5 baseline because mount REQUIRES a saddle/barding to deploy!
+
+      case "horse_armour":
+        return (it.bodyArmor * 2.3 + 5) * w.armor;
+
+      case "siege_engines": {
+        if (it.deployable === "cart") return 95;
+        if (it.deployable === "tent") return 88;
+        if (it.deployable === "stakes" || it.deployable === "barricade") return 65;
+        return 45 + it.lengthMetres * 2;
       }
+
       default:
         return 0;
     }
   }
 
   /**
-   * Short human-readable stat summary string for UI cards.
+   * Rich stat summary showing DPS, Accuracy, Quiver Total Damage, Shots/Gold, Armor/Gold, and Vigor!
    */
   function summarizeItemStats(it) {
     const parts = [];
@@ -338,51 +499,63 @@
       if (it.armArmor > 0) parts.push(`Руки ${it.armArmor}`);
       if (it.legArmor > 0) parts.push(`Ноги ${it.legArmor}`);
       if (it.vigor != null) parts.push(`Vig ${it.vigor}`);
+      if (it.armorPerGold > 0) parts.push(`${it.armorPerGold} бр/g`);
     } else if (it.slotCategory === "shield") {
       parts.push(`${it.shieldHp} HP`);
       if (it.weaponLength) parts.push(`разм. ${it.weaponLength}`);
-      if (it.speedRating) parts.push(`скор. ${it.speedRating}`);
+      if (it.speedRating) parts.push(`ск. ${it.speedRating}`);
     } else if (["one_handed", "two_handed", "polearm"].includes(it.slotCategory)) {
-      if (it.swingDmg > 0) parts.push(`Руб/Дроб ${it.swingDmg} (${it.swingType || "cut"})`);
-      if (it.thrustDmg > 0) parts.push(`Укол ${it.thrustDmg} (${it.thrustType || "pierce"})`);
+      if (it.estDps > 0) parts.push(`ДПС ~${it.estDps}`);
+      if (it.swingDmg > 0) parts.push(`Удар ${it.swingDmg} ${it.swingType || "cut"}`);
+      if (it.thrustDmg > 0) parts.push(`Укол ${it.thrustDmg} ${it.thrustType || "pierce"}`);
       if (it.speedRating > 0) parts.push(`ск. ${it.speedRating}`);
       if (it.weaponLength > 0) parts.push(`дл. ${it.weaponLength}`);
     } else if (it.slotCategory === "bow" || it.slotCategory === "crossbow") {
-      parts.push(`Урон ${it.thrustDmg}`);
-      if (it.accuracy) parts.push(`точн. ${it.accuracy}`);
-      if (it.missileSpeed) parts.push(`полёт ${it.missileSpeed}`);
+      if (it.estDps > 0) parts.push(`ДПС ~${it.estDps}`);
+      parts.push(`Ур. ${it.thrustDmg}`);
+      if (it.accuracy) parts.push(`Точн. ${it.accuracy}`);
+      if (it.missileSpeed) parts.push(`Полёт ${it.missileSpeed}`);
+      if (it.speedRating) parts.push(`Темп ${it.speedRating}`);
     } else if (it.slotCategory === "arrows" || it.slotCategory === "bolts") {
       parts.push(`+${it.thrustDmg} ур.`);
-      if (it.stackAmount) parts.push(`${it.stackAmount} шт.`);
+      parts.push(`${it.stackAmount} шт.`);
+      parts.push(`Колчан ~${it.quiverTotalDmg} ур.`);
+      if (it.dmgPerGold > 0) parts.push(`${it.dmgPerGold} ур/g (${it.shotsPerGold} шт/g)`);
+    } else if (it.slotCategory === "thrown") {
+      parts.push(`Ур. ${it.thrustDmg} × ${it.stackAmount || 1} шт.`);
+      parts.push(`Сумма ${it.quiverTotalDmg} ур. (${it.dmgPerGold} ур/g)`);
+      if (it.missileSpeed) parts.push(`полёт ${it.missileSpeed}`);
     } else if (it.slotCategory === "mounts") {
-      parts.push(`Скор. ${it.mountSpeed}`);
-      parts.push(`Таран ${it.mountCharge}`);
-      if (it.mountExtraHp) parts.push(`HP ${it.mountExtraHp > 0 ? "+" : ""}${it.mountExtraHp}`);
+      if (it.isDonkey) {
+        parts.push("Вьючный (3 груза / 1 пех. на карте)");
+      } else {
+        parts.push(`Скор. ${it.mountSpeed}`);
+        parts.push(`Таран ${it.mountCharge}`);
+        if (it.mountExtraHp) parts.push(`HP ${it.mountExtraHp > 0 ? "+" : ""}${it.mountExtraHp}`);
+        parts.push(`Манёвр ${it.mountManeuver}`);
+      }
     } else if (it.slotCategory === "horse_armour") {
-      parts.push(`Броня коня ${it.bodyArmor}`);
-      if (it.familyType === 2) parts.push("Верблюд");
+      parts.push(`Броня ${it.bodyArmor}`);
+      parts.push(it.familyType === 2 ? "Для верблюда" : "Для коня");
+    } else if (it.slotCategory === "siege_engines") {
+      const sp = SUPPORT_SPECS.find((s) => s.match(it));
+      parts.push(sp ? sp.hint : `${it.inventorySlots} слота`);
     }
     return parts.join(" · ");
   }
 
-  /**
-   * Build Pareto-efficient frontier `(increasing price, strictly increasing combat score)`
-   * for a slot candidate pool. Dominated items (more expensive AND worse/equal stats) are pruned!
-   */
-  function buildParetoFrontier(candidates, focus, roleHint) {
+  function buildParetoFrontier(candidates, focus, roleHint, customWeights) {
     const scored = [];
     for (const it of candidates) {
-      const sc = scoreItem(it, focus, roleHint);
+      const sc = scoreItem(it, focus, roleHint, customWeights);
       if (sc > 0) scored.push({ item: it, price: it.price, score: sc });
     }
-    // Sort by price ascending, then by score descending
     scored.sort((a, b) => (a.price !== b.price ? a.price - b.price : b.score - a.score));
 
     const frontier = [];
     let bestScoreSoFar = -Infinity;
     for (const entry of scored) {
       if (entry.score > bestScoreSoFar + 1e-6) {
-        // If same price as last entry, first one already had highest score
         if (frontier.length && Math.abs(frontier[frontier.length - 1].price - entry.price) < 1e-6) {
           continue;
         }
@@ -393,21 +566,17 @@
     return frontier;
   }
 
-  /**
-   * Build composite `Mount + Compatible Saddle/Barding` pairs (respecting `family_type` 1=horse vs 2=camel!)
-   * so cavalry NEVER gets an unrideable horse without a saddle or mismatched camel barding!
-   */
-  function buildMountPairFrontier(catalog, focus) {
+  function buildMountPairFrontier(catalog, focus, customWeights) {
     const mounts = catalog.filter((i) => i.purchasable && i.slotCategory === "mounts" && !i.isDonkey);
     const harnesses = catalog.filter((i) => i.purchasable && i.slotCategory === "horse_armour");
     const pairs = [];
 
     for (const m of mounts) {
-      const mScore = scoreItem(m, focus, "cavalry");
+      const mScore = scoreItem(m, focus, "cavalry", customWeights);
       if (mScore <= 0) continue;
       for (const h of harnesses) {
         if (h.familyType !== m.familyType) continue;
-        const hScore = scoreItem(h, focus, "cavalry");
+        const hScore = scoreItem(h, focus, "cavalry", customWeights);
         pairs.push({
           isPair: true,
           mount: m,
@@ -440,6 +609,7 @@
         { key: "shield", label: "Щит", weight: 1.15, optional: false },
         { key: "body", label: "Корпус", weight: 1.3, optional: false },
         { key: "head", label: "Шлем", weight: 1.25, optional: false },
+        { key: "thrown", label: "Метательное", weight: 0.8, optional: true, flagOnly: "infantryThrown" },
         { key: "hands", label: "Перчатки", weight: 0.65, optional: true },
         { key: "feet", label: "Обувь", weight: 0.65, optional: true },
         { key: "shoulders", label: "Наплечники", weight: 0.75, optional: true }
@@ -452,6 +622,7 @@
         { key: "two_handed", label: "Двуручное", weight: 1.5, optional: false },
         { key: "body", label: "Корпус", weight: 1.35, optional: false },
         { key: "head", label: "Шлем", weight: 1.3, optional: false },
+        { key: "thrown", label: "Метательное", weight: 0.8, optional: true, flagOnly: "infantryThrown" },
         { key: "hands", label: "Перчатки", weight: 0.75, optional: true },
         { key: "feet", label: "Обувь", weight: 0.7, optional: true },
         { key: "shoulders", label: "Наплечники", weight: 0.85, optional: true }
@@ -474,7 +645,7 @@
       title: "🏹 Лучники",
       slots: [
         { key: "bow", label: "Лук", weight: 1.55, optional: false },
-        { key: "arrows", label: "Стрелы", weight: 1.15, optional: false },
+        { key: "arrows", label: "Стрелы", weight: 1.2, optional: false, ammoMultiplierFlag: "doubleAmmo" },
         { key: "body", label: "Корпус", weight: 0.95, optional: false },
         { key: "head", label: "Шлем", weight: 0.9, optional: false },
         { key: "one_handed", label: "Запасное 1H", weight: 0.65, optional: true },
@@ -487,7 +658,7 @@
       title: "🎯 Арбалетчики",
       slots: [
         { key: "crossbow", label: "Арбалет", weight: 1.55, optional: false },
-        { key: "bolts", label: "Болты", weight: 1.15, optional: false },
+        { key: "bolts", label: "Болты", weight: 1.2, optional: false, ammoMultiplierFlag: "doubleAmmo" },
         { key: "body", label: "Корпус", weight: 1.05, optional: false },
         { key: "head", label: "Шлем", weight: 1.0, optional: false },
         { key: "shield", label: "Павеза / Щит", weight: 0.75, optional: true },
@@ -514,8 +685,51 @@
   });
 
   /**
-   * Solve the multi-role army equipment optimization problem under `budget`!
-   * Uses Pareto-frontier Multiple-Choice Knapsack marginal efficiency (`ΔUtility / ΔCost`).
+   * Resolve support items requested in `plan.support` (plus legacy `addTent`/`addCart` flags).
+   */
+  function resolveSupportSelection(catalog, plan) {
+    const sup = plan.support || {};
+    const lines = [];
+    let buyCost = 0;
+    let fullValue = 0;
+    let weaponSlotsNeeded = 0;
+
+    for (const spec of SUPPORT_SPECS) {
+      let qty = Math.max(0, Math.floor(toNum(sup[spec.key], 0)));
+      if (spec.key === "tent" && qty === 0 && plan.addTent) qty = 1;
+      if (spec.key === "cart" && qty === 0 && plan.addCart) qty = 1;
+      if (qty <= 0) continue;
+
+      const item = catalog.find((it) => it.purchasable && spec.match(it));
+      if (!item) continue;
+
+      const ownedUsed = plan.useOwnedGear ? Math.min(qty, item.ownedQty) : 0;
+      const buyQty = Math.max(0, qty - ownedUsed);
+      const lineCost = buyQty * item.price;
+
+      buyCost += lineCost;
+      fullValue += qty * item.price;
+      weaponSlotsNeeded += qty * spec.slotsUsed;
+
+      lines.push({
+        specKey: spec.key,
+        label: spec.label,
+        item,
+        totalQty: qty,
+        ownedUsed,
+        buyQty,
+        buyCost: lineCost
+      });
+    }
+
+    return { lines, buyCost, fullValue, weaponSlotsNeeded };
+  }
+
+  /**
+   * Core Pareto MCKP Army Optimizer!
+   * If `plan.autoScaleToBudget` is true and requested troop counts exceed `gearBudget` even at Tier 0,
+   * automatically scales down troop counts proportionally so the player ALWAYS gets a 100% affordable,
+   * ready-to-buy build for their exact wallet!
    */
   function optimizeArmyPlan({
     catalog,
@@ -531,91 +745,77 @@
         : Math.max(0, toNum(liveBudget, 0));
 
     const focus = plan.combatFocus || "balanced";
-    const mountPairFrontier = buildMountPairFrontier(catalog, focus);
+    const customWeights = plan.weights || null;
+    const mountPairFrontier = buildMountPairFrontier(catalog, focus, customWeights);
 
-    let totalFighters = 0;
-    const activeRoles = [];
+    let requestedTotalFighters = 0;
+    const requestedRoles = [];
     for (const [roleId, def] of Object.entries(ROLE_DEFS)) {
       const cfg = plan.roles?.[roleId];
       const count = Math.max(0, Math.floor(toNum(cfg?.count, 0)));
       if (count <= 0) continue;
       const maxVigor = clamp(Math.floor(toNum(cfg?.maxVigor, 6)), 1, 6);
-      totalFighters += count;
-      activeRoles.push({ def, count, maxVigor });
+      requestedTotalFighters += count;
+      requestedRoles.push({ def, count, requestedCount: count, maxVigor });
     }
 
-    if (totalFighters <= 0) {
+    const supportSel = resolveSupportSelection(catalog, plan);
+
+    if (requestedTotalFighters <= 0 && supportSel.lines.length === 0) {
       return {
         empty: true,
         budget: rawBudget,
-        message: "Укажите хотя бы 1 бойца в составе отряда."
+        message: "Укажите хотя бы 1 бойца или саппорт-предмет в составе отряда."
       };
     }
 
-    // Reserve gold for missing recruits + optional siege kits first
-    const soldiersToHire = plan.includeRecruits ? Math.max(0, totalFighters - Math.floor(toNum(currentSoldiers, 0))) : 0;
     const unitRecruitPrice = toNum(soldierBuyPrice, 30) > 0 ? toNum(soldierBuyPrice, 30) : 30;
-    const recruitCost = soldiersToHire * unitRecruitPrice;
 
-    const siegeLines = [];
-    let siegeCost = 0;
-    if (plan.addTent) {
-      const tent = catalog.find((i) => i.deployable === "tent" && i.purchasable);
-      if (tent) {
-        const need = plan.useOwnedGear ? Math.max(0, 1 - tent.ownedQty) : 1;
-        siegeLines.push({ item: tent, totalQty: 1, buyQty: need, cost: need * tent.price });
-        siegeCost += need * tent.price;
-      }
-    }
-    if (plan.addCart) {
-      const cart = catalog.find((i) => i.deployable === "cart" && i.purchasable);
-      if (cart) {
-        const need = plan.useOwnedGear ? Math.max(0, 1 - cart.ownedQty) : 1;
-        siegeLines.push({ item: cart, totalQty: 1, buyQty: need, cost: need * cart.price });
-        siegeCost += need * cart.price;
-      }
-    }
+    // Build slot nodes for a given role count array
+    function buildNodesForRoles(rolesList) {
+      const nodes = [];
+      for (const r of rolesList) {
+        if (r.count <= 0) continue;
+        for (const slot of r.def.slots) {
+          if (slot.flagOnly && !plan[slot.flagOnly]) continue;
+          const mult = slot.ammoMultiplierFlag && plan[slot.ammoMultiplierFlag] ? 2 : 1;
 
-    const gearBudget = Math.max(0, rawBudget - recruitCost - siegeCost);
+          let frontier;
+          if (slot.key === "mount_pair") {
+            frontier = mountPairFrontier;
+          } else {
+            const pool = catalog.filter(
+              (i) =>
+                i.purchasable &&
+                i.slotCategory === slot.key &&
+                (i.vigor == null || i.vigor <= r.maxVigor)
+            );
+            frontier = buildParetoFrontier(pool, focus, slot.roleHint || r.def.id, customWeights);
+          }
+          if (!frontier.length) continue;
 
-    // Build slot nodes across all active roles
-    const slotNodes = [];
-    for (const r of activeRoles) {
-      for (const slot of r.def.slots) {
-        let frontier;
-        if (slot.key === "mount_pair") {
-          frontier = mountPairFrontier;
-        } else {
-          const pool = catalog.filter(
-            (i) =>
-              i.purchasable &&
-              i.slotCategory === slot.key &&
-              (i.vigor == null || i.vigor <= r.maxVigor)
-          );
-          frontier = buildParetoFrontier(pool, focus, slot.roleHint || r.def.id);
+          const startMandatory = !slot.optional || Boolean(slot.flagOnly && plan[slot.flagOnly]);
+          nodes.push({
+            roleId: r.def.id,
+            roleTitle: r.def.title,
+            count: r.count,
+            mult,
+            maxVigor: r.maxVigor,
+            slotKey: slot.key,
+            slotLabel: mult > 1 ? `${slot.label} ×${mult}` : slot.label,
+            weight: slot.weight,
+            optional: !startMandatory,
+            frontier,
+            idx: startMandatory ? 0 : -1
+          });
         }
-        if (!frontier.length) continue;
-
-        slotNodes.push({
-          roleId: r.def.id,
-          roleTitle: r.def.title,
-          count: r.count,
-          maxVigor: r.maxVigor,
-          slotKey: slot.key,
-          slotLabel: slot.label,
-          weight: slot.weight,
-          optional: slot.optional,
-          frontier,
-          idx: slot.optional ? -1 : 0 // mandatory slots start at cheapest valid item (idx 0)
-        });
       }
+      return nodes;
     }
 
-    // Helper: compute exact net purchase cost (accounting for shared `ownedQty` across roles if `useOwnedGear`)
     function computeAllocationCost(nodes) {
       const totalsByKey = new Map();
       const itemByKey = new Map();
-
       const addItem = (it, qty) => {
         totalsByKey.set(it.itemKey, (totalsByKey.get(it.itemKey) || 0) + qty);
         itemByKey.set(it.itemKey, it);
@@ -624,11 +824,12 @@
       for (const n of nodes) {
         if (n.idx < 0) continue;
         const choice = n.frontier[n.idx];
+        const qty = n.count * n.mult;
         if (choice.isPair) {
-          addItem(choice.mount, n.count);
-          addItem(choice.harness, n.count);
+          addItem(choice.mount, qty);
+          addItem(choice.harness, qty);
         } else {
-          addItem(choice.item, n.count);
+          addItem(choice.item, qty);
         }
       }
 
@@ -644,17 +845,68 @@
       return { buyCost, fullValue, totalsByKey, itemByKey };
     }
 
+    function totalPlanMinCost(rolesList) {
+      const sumFighters = rolesList.reduce((s, r) => s + r.count, 0);
+      const hires = plan.includeRecruits ? Math.max(0, sumFighters - Math.floor(toNum(currentSoldiers, 0))) : 0;
+      const recCost = hires * unitRecruitPrice;
+      const nodes = buildNodesForRoles(rolesList);
+      const gearMin = computeAllocationCost(nodes).buyCost;
+      return recCost + supportSel.buyCost + gearMin;
+    }
+
+    let activeRoles = requestedRoles.map((r) => ({ ...r }));
+    let scaledDownNote = null;
+
+    // Auto-scale troop counts down to exact wallet affordability if enabled and over budget at Tier 0!
+    if (plan.autoScaleToBudget && activeRoles.length > 0 && rawBudget > 0 && totalPlanMinCost(activeRoles) > rawBudget) {
+      // Binary/step downscale preserving role proportions
+      let bestScaled = null;
+      for (let targetTotal = requestedTotalFighters - 1; targetTotal >= 1; targetTotal--) {
+        const ratio = targetTotal / requestedTotalFighters;
+        const trial = activeRoles.map((r) => ({
+          ...r,
+          count: Math.floor(r.requestedCount * ratio)
+        }));
+        // Distribute remaining rounding slots to largest requested roles
+        let curSum = trial.reduce((s, r) => s + r.count, 0);
+        const byRemainder = [...trial].sort(
+          (a, b) => (b.requestedCount * ratio - b.count) - (a.requestedCount * ratio - a.count)
+        );
+        for (const r of byRemainder) {
+          if (curSum >= targetTotal) break;
+          r.count += 1;
+          curSum += 1;
+        }
+        if (totalPlanMinCost(trial) <= rawBudget) {
+          bestScaled = trial.filter((r) => r.count > 0);
+          break;
+        }
+      }
+
+      if (bestScaled && bestScaled.length > 0) {
+        const newSum = bestScaled.reduce((s, r) => s + r.count, 0);
+        scaledDownNote = `Авто-масштаб по средствам (${Math.round(rawBudget)}g): укомплектовано ${newSum} из ${requestedTotalFighters} запрошенных бойцов без выхода за бюджет.`;
+        activeRoles = bestScaled;
+      }
+    }
+
+    const totalFighters = activeRoles.reduce((s, r) => s + r.count, 0);
+    const soldiersToHire = plan.includeRecruits
+      ? Math.max(0, totalFighters - Math.floor(toNum(currentSoldiers, 0)))
+      : 0;
+    const recruitCost = soldiersToHire * unitRecruitPrice;
+    const gearBudget = Math.max(0, rawBudget - recruitCost - supportSel.buyCost);
+
+    const slotNodes = buildNodesForRoles(activeRoles);
     const baseEval = computeAllocationCost(slotNodes);
     const overBudgetMin = baseEval.buyCost > gearBudget;
 
-    // In "budgetMass" mode, stop upgrading once optional basic slots are filled at tier 0-1 so gold stays saved!
     const priceAversion =
-      focus === "budgetMass" ? 2.4 : focus === "elite" ? 0.55 : 1.0;
+      focus === "budgetMass" ? 2.35 : focus === "elite" ? 0.55 : 1.0;
 
-    // Greedy Pareto upgrade loop (bounded by total frontier steps, < 2ms)
-    if (!overBudgetMin) {
+    if (!overBudgetMin && slotNodes.length > 0) {
       let guard = 0;
-      while (guard++ < 1500) {
+      while (guard++ < 1600) {
         const curCost = computeAllocationCost(slotNodes).buyCost;
         const remGold = gearBudget - curCost;
         if (remGold <= 0.01) break;
@@ -666,12 +918,10 @@
         for (const n of slotNodes) {
           const nextIdx = n.idx + 1;
           if (nextIdx >= n.frontier.length) continue;
-
-          // In budgetMass mode, don't climb above tier 1 on any slot
           if (focus === "budgetMass" && nextIdx > 1) continue;
 
           const curScore = n.idx >= 0 ? n.frontier[n.idx].score : 0;
-          const nextChoice = n.frontier[n.idx + 1];
+          const nextChoice = n.frontier[nextIdx];
           const prevIdx = n.idx;
           n.idx = nextIdx;
           const trialCost = computeAllocationCost(slotNodes).buyCost;
@@ -680,13 +930,10 @@
           const deltaCost = trialCost - curCost;
           if (deltaCost > remGold + 1e-6) continue;
 
-          const deltaScore = (nextChoice.score - curScore) * n.weight * n.count;
+          const deltaScore = (nextChoice.score - curScore) * n.weight * n.count * n.mult;
           if (deltaScore <= 0) continue;
 
-          // Efficiency: marginal utility per gold raised to priceAversion
           const eff = deltaCost <= 0.01 ? deltaScore * 1000 : deltaScore / Math.pow(deltaCost, priceAversion);
-
-          // Slight boost to unlocking optional protection slots (gloves/boots) once core armor exists
           const unlockBonus = prevIdx === -1 ? 1.15 : 1.0;
           if (eff * unlockBonus > bestEfficiency) {
             bestEfficiency = eff * unlockBonus;
@@ -702,7 +949,6 @@
 
     const finalAlloc = computeAllocationCost(slotNodes);
 
-    // Group results by role for clear display
     const roleResults = activeRoles.map((r) => {
       const rNodes = slotNodes.filter((n) => n.roleId === r.def.id && n.idx >= 0);
       let kitUnitCost = 0;
@@ -712,13 +958,13 @@
       for (const n of rNodes) {
         const ch = n.frontier[n.idx];
         if (ch.isPair) {
-          kitUnitCost += ch.price;
-          items.push({ slotLabel: "Конь", item: ch.mount, summary: summarizeItemStats(ch.mount) });
-          items.push({ slotLabel: "Сбруя", item: ch.harness, summary: summarizeItemStats(ch.harness) });
+          kitUnitCost += ch.price * n.mult;
+          items.push({ slotLabel: "Конь", item: ch.mount, mult: n.mult, summary: summarizeItemStats(ch.mount) });
+          items.push({ slotLabel: "Сбруя", item: ch.harness, mult: n.mult, summary: summarizeItemStats(ch.harness) });
         } else {
-          kitUnitCost += ch.price;
+          kitUnitCost += ch.price * n.mult;
           if (ch.item.vigor != null && ch.item.vigor > maxUsedVigor) maxUsedVigor = ch.item.vigor;
-          items.push({ slotLabel: n.slotLabel, item: ch.item, summary: summarizeItemStats(ch.item) });
+          items.push({ slotLabel: n.slotLabel, item: ch.item, mult: n.mult, summary: summarizeItemStats(ch.item) });
         }
       }
 
@@ -726,6 +972,7 @@
         roleId: r.def.id,
         roleTitle: r.def.title,
         count: r.count,
+        requestedCount: r.requestedCount,
         maxVigorCap: r.maxVigor,
         actualVigor: maxUsedVigor,
         kitUnitCost,
@@ -734,20 +981,36 @@
       };
     });
 
-    // Build consolidated shopping list (`toBuy > 0` + `ownedUsed`)
-    const shoppingList = [];
-    let totalGearPieces = 0;
-    let totalMountsNeeded = 0;
+    // Consolidate gear + support items into one unified shopping list
+    const mergedMap = new Map();
+    const pushShop = (it, totalQty) => {
+      const prev = mergedMap.get(it.itemKey);
+      if (prev) {
+        prev.totalQty += totalQty;
+      } else {
+        mergedMap.set(it.itemKey, { item: it, totalQty });
+      }
+    };
 
     for (const [key, totalQty] of finalAlloc.totalsByKey.entries()) {
-      const it = finalAlloc.itemByKey.get(key);
-      if (it.groupKey !== "siege_engines") totalGearPieces += totalQty;
-      if (it.slotCategory === "mounts") totalMountsNeeded += totalQty;
+      pushShop(finalAlloc.itemByKey.get(key), totalQty);
+    }
+    for (const s of supportSel.lines) {
+      pushShop(s.item, s.totalQty);
+    }
 
+    const shoppingList = [];
+    let totalGearPieces = 0;
+    let totalMountsToBuy = 0;
+
+    for (const { item: it, totalQty } of mergedMap.values()) {
+      if (it.groupKey !== "siege_engines") totalGearPieces += totalQty;
       const ownedUsed = plan.useOwnedGear ? Math.min(totalQty, it.ownedQty) : 0;
       const buyQty = Math.max(0, totalQty - ownedUsed);
+      if (it.slotCategory === "mounts") totalMountsToBuy += buyQty;
+
       shoppingList.push({
-        itemKey: key,
+        itemKey: it.itemKey,
         name: it.name,
         price: it.price,
         totalQty,
@@ -756,65 +1019,61 @@
         buyCost: buyQty * it.price,
         stockWarning:
           it.slotCategory === "mounts" && horseStock != null && buyQty > horseStock
-            ? `В конюшне города только ${horseStock} лош.`
+            ? `В конюшне города ${horseStock}`
             : it.stockAvailable != null && buyQty > it.stockAvailable
             ? `В наличии ${it.stockAvailable}`
             : null
       });
     }
 
-    for (const s of siegeLines) {
-      shoppingList.push({
-        itemKey: s.item.itemKey,
-        name: s.item.name,
-        price: s.item.price,
-        totalQty: s.totalQty,
-        ownedUsed: s.totalQty - s.buyQty,
-        buyQty: s.buyQty,
-        buyCost: s.cost,
-        stockWarning: null
-      });
-    }
-
     shoppingList.sort((a, b) => b.buyCost - a.buyCost || b.totalQty - a.totalQty);
 
-    const totalSpend = finalAlloc.buyCost + recruitCost + siegeCost;
+    const actualGearAndSupportBuyCost = shoppingList.reduce((s, l) => s + l.buyCost, 0);
+    const fullKitAndSupportValue = shoppingList.reduce((s, l) => s + l.totalQty * l.price, 0);
+    const totalSpend = actualGearAndSupportBuyCost + recruitCost;
     const effectivePartySize = Math.max(Math.floor(toNum(currentSoldiers, 0)) + soldiersToHire, totalFighters);
-    const minGearForAttack = Math.ceil(effectivePartySize / 10);
+    const minGearForAttack = Math.ceil(Math.max(1, effectivePartySize) / 10);
     const paidUpkeepSoldiers = Math.max(0, effectivePartySize - 50);
     const dailyUpkeepGold = Math.round(paidUpkeepSoldiers * 0.5);
 
     const warnings = [];
     if (overBudgetMin) {
-      const affordableRatio = finalAlloc.buyCost > 0 ? Math.floor((gearBudget / finalAlloc.buyCost) * totalFighters) : 0;
+      const affordableRatio =
+        actualGearAndSupportBuyCost > 0
+          ? Math.floor((Math.max(0, rawBudget - recruitCost) / actualGearAndSupportBuyCost) * Math.max(1, totalFighters))
+          : 0;
       warnings.push(
-        `Даже минимальный комплект на ${totalFighters} бойцов стоит ${Math.round(finalAlloc.buyCost)}g (не хватает ${Math.round(finalAlloc.buyCost - gearBudget)}g). Текущего бюджета хватит примерно на ${affordableRatio} бойцов.`
+        `Минимальная закупка стоит ${Math.round(totalSpend)}g (не хватает ${Math.round(totalSpend - rawBudget)}g). Включите «Авто-масштаб под кошелёк» или уменьшите состав до ~${affordableRatio} бойцов.`
       );
     }
-    if (horseStock != null && totalMountsNeeded > 0) {
-      const buyMounts = shoppingList
-        .filter((l) => catalog.find((c) => c.itemKey === l.itemKey)?.slotCategory === "mounts")
-        .reduce((acc, l) => acc + l.buyQty, 0);
-      if (buyMounts > horseStock) {
-        warnings.push(`В текущем городе доступно ${horseStock} коней в конюшне, а к закупке нужно ${buyMounts}.`);
-      }
+    if (horseStock != null && totalMountsToBuy > horseStock) {
+      warnings.push(`В конюшне текущего города доступно ${horseStock} животных, а к закупке требуется ${totalMountsToBuy}.`);
+    }
+    // Check weapon-slot capacity for deployable support items (4 slots per fighter; core weapons take 1-2)
+    if (supportSel.weaponSlotsNeeded > 0 && totalFighters > 0 && supportSel.weaponSlotsNeeded > totalFighters * 2) {
+      warnings.push(
+        `Инженерное снаряжение занимает ${supportSel.weaponSlotsNeeded} оружейных слотов — убедитесь, что в бою хватит бойцов-носителей (по 2 свободных слота на палатку/телегу/лестницу).`
+      );
     }
     if (effectivePartySize < 20) {
-      warnings.push(`Для инициации атаки/осады отряду нужно минимум 20 солдат (сейчас с учётом плана: ${effectivePartySize}).`);
+      warnings.push(`Для начала атаки/осады отряду нужно минимум 20 солдат (сейчас: ${effectivePartySize}).`);
     } else if (totalGearPieces < minGearForAttack) {
-      warnings.push(`Для атаки нужно минимум ${minGearForAttack} ед. снаряжения (1 на 10 солдат).`);
+      warnings.push(`Для атаки нужно минимум ${minGearForAttack} ед. боевого снаряжения (осадные орудия не считаются).`);
     }
 
     return {
       empty: false,
       totalFighters,
+      requestedTotalFighters,
+      scaledDownNote,
       budget: rawBudget,
-      gearBuyCost: finalAlloc.buyCost,
-      fullKitValue: finalAlloc.fullValue,
+      gearBuyCost: actualGearAndSupportBuyCost - supportSel.buyCost,
+      supportBuyCost: supportSel.buyCost,
+      supportLines: supportSel.lines,
+      fullKitValue: fullKitAndSupportValue,
       recruitCount: soldiersToHire,
       recruitUnitPrice: unitRecruitPrice,
       recruitCost,
-      siegeCost,
       totalSpend,
       remainingGold: rawBudget - totalSpend,
       overBudget: totalSpend > rawBudget + 0.01,
@@ -828,13 +1087,14 @@
   }
 
   /**
-   * Mode B: Find best single weapons / armor pieces within `maxPrice`, `damageType`, and `maxVigor`.
-   * Marks Pareto-optimal ("★ Топ за свою цену") items!
+   * Mode B: Flexible Item Calculator across ALL 15 categories (including Arrows, Bolts, Thrown, Horse Armour, Siege/Support!)
+   * Supports sorting by `pareto` (best frontier), `rawPower` (max DPS/Armor/Quiver), `valuePerGold` (best stat per 1g), or `cheapest`.
    */
-  function rankCatalogForBudget(catalog, filter, focus = "balanced") {
+  function rankCatalogForBudget(catalog, filter, focus = "balanced", customWeights = null) {
     const cat = filter.category || "one_handed";
     const maxP = toNum(filter.maxPrice, 9999);
     const dmgFilter = filter.damageType || "all";
+    const sortBy = filter.sortBy || "pareto";
     const maxVig = clamp(toNum(filter.maxVigor, 6), 1, 6);
 
     const pool = catalog.filter((it) => {
@@ -842,72 +1102,55 @@
       if (maxP > 0 && it.price > maxP) return false;
       if (cat === "armor_other") {
         if (!["hands", "feet", "shoulders"].includes(it.slotCategory)) return false;
+      } else if (cat === "support_all") {
+        if (it.slotCategory !== "siege_engines" && !it.isDonkey) return false;
       } else if (it.slotCategory !== cat) {
         return false;
       }
       if (cat === "mounts" && it.isDonkey) return false;
       if (it.vigor != null && it.vigor > maxVig) return false;
-      if (dmgFilter !== "all" && ["one_handed", "two_handed", "polearm", "bow", "crossbow", "thrown"].includes(it.slotCategory)) {
+      if (
+        dmgFilter !== "all" &&
+        ["one_handed", "two_handed", "polearm", "bow", "crossbow", "thrown"].includes(it.slotCategory)
+      ) {
         if (!it.dmgTypes.has(dmgFilter)) return false;
       }
       return true;
     });
 
+    const roleHint = cat === "polearm" ? "pikemen" : cat === "support_all" ? "pack" : "";
     const frontierKeys = new Set(
-      buildParetoFrontier(pool, focus, cat === "polearm" ? "pikemen" : "").map((e) => e.item.itemKey)
+      buildParetoFrontier(pool, focus, roleHint, customWeights).map((e) => e.item.itemKey)
     );
 
     const ranked = pool
       .map((it) => {
-        const score = scoreItem(it, focus, cat === "polearm" ? "pikemen" : "");
-        const valueRatio = it.price > 0 ? score / Math.pow(it.price, 0.45) : 0;
+        const score = scoreItem(it, focus, roleHint, customWeights);
+        const valuePerGold = it.price > 0 ? score / it.price : 0;
         return {
           item: it,
           score,
-          valueRatio,
+          valuePerGold,
           isPareto: frontierKeys.has(it.itemKey),
           summary: summarizeItemStats(it)
         };
       })
       .filter((r) => r.score > 0);
 
-    // Sort: Pareto items & highest combat score / value balance within the user's budget cap
     ranked.sort((a, b) => {
+      if (sortBy === "rawPower") return b.score - a.score || a.item.price - b.item.price;
+      if (sortBy === "valuePerGold") return b.valuePerGold - a.valuePerGold || b.score - a.score;
+      if (sortBy === "cheapest") return a.item.price - b.item.price || b.score - a.score;
+      // Default: Pareto optimal items first, ordered by highest combat score within user's price cap
       if (a.isPareto !== b.isPareto) return a.isPareto ? -1 : 1;
       return b.score - a.score || a.item.price - b.item.price;
     });
 
-    return ranked.slice(0, 14);
+    return ranked.slice(0, 18);
   }
 
-  const ARMY_TEMPLATES = Object.freeze([
-    {
-      id: "solo",
-      label: "Соло (1 боец)",
-      roles: { infantryShield: 1, shock2H: 0, pikemen: 0, archers: 0, crossbowmen: 0, cavalry: 0 }
-    },
-    {
-      id: "line20",
-      label: "Строй (20: щиты+пики+луки)",
-      roles: { infantryShield: 10, shock2H: 2, pikemen: 3, archers: 5, crossbowmen: 0, cavalry: 0 }
-    },
-    {
-      id: "antiPlate20",
-      label: "Анти-броня (20: булавы+арбал.)",
-      focus: "antiArmor",
-      roles: { infantryShield: 8, shock2H: 4, pikemen: 2, archers: 0, crossbowmen: 6, cavalry: 0 }
-    },
-    {
-      id: "cav10",
-      label: "Конный отряд (10 кав.)",
-      roles: { infantryShield: 0, shock2H: 0, pikemen: 0, archers: 0, crossbowmen: 0, cavalry: 10 }
-    }
-  ]);
-
   /**
-   * Analyze how many soldiers in the party are currently FULLY equipped (helmet + body armor + full class weapon kit)
-   * using already-owned company inventory (`item.ownedQty`), broken down by combat class WITHOUT double-counting items!
-   * Also detects critical bottlenecks (bows without arrows, crossbows without bolts, warhorses without saddles, armor without weapons).
+   * Analyze how many soldiers in the party are currently FULLY equipped by class without double-counting.
    */
   function analyzePartyReadiness(catalog, totalSoldiers = 0, partyEquipState = null) {
     const soldiers = Math.max(0, Math.floor(toNum(totalSoldiers || partyEquipState?.soldiers, 0)));
@@ -927,7 +1170,6 @@
       one_handed: countBy((i) => i.slotCategory === "one_handed"),
       two_handed: countBy((i) => i.slotCategory === "two_handed"),
       polearm: countBy((i) => i.slotCategory === "polearm"),
-      polearmCav: countBy((i) => i.slotCategory === "polearm" && i.thrustDmg > 0 && i.weaponLength >= 135),
       bow: countBy((i) => i.slotCategory === "bow"),
       arrows: countBy((i) => i.slotCategory === "arrows"),
       crossbow: countBy((i) => i.slotCategory === "crossbow"),
@@ -963,7 +1205,6 @@
       pools.horseHarness +
       pools.camelHarness;
 
-    // Mutable working pools so no helmet/armor/weapon is ever counted twice across classes!
     let remHead = pools.head;
     let remBody = totalBody;
     let remShield = pools.shield;
@@ -979,7 +1220,6 @@
     const validCamelPairs = Math.min(pools.camelMount, pools.camelHarness);
     let remMountPairs = validHorsePairs + validCamelPairs;
 
-    // Helper to consume `n` armor sets (1 head + 1 body)
     const takeArmor = (maxWanted) => {
       const n = Math.max(0, Math.min(maxWanted, remHead, remBody));
       remHead -= n;
@@ -987,67 +1227,52 @@
       return n;
     };
 
-    // 1. Cavalry: Mount+Harness + Armor(Head+Body) + Weapon(Polearm preferred, else 1H)
-    const cavWeaponCap = remPole + rem1H;
-    const cavReady = takeArmor(Math.min(remMountPairs, cavWeaponCap));
+    const cavReady = takeArmor(Math.min(remMountPairs, remPole + rem1H));
     remMountPairs -= cavReady;
     const cavPoleUsed = Math.min(cavReady, remPole);
     remPole -= cavPoleUsed;
     rem1H -= cavReady - cavPoleUsed;
-    // Cavalry also takes shields if available
-    const cavShieldUsed = Math.min(cavReady, remShield);
-    remShield -= cavShieldUsed;
+    remShield -= Math.min(cavReady, remShield);
 
-    // 2. Archers: Bow + Arrows + Armor(Head+Body)
     const archReady = takeArmor(Math.min(remBow, remArrows));
     remBow -= archReady;
     remArrows -= archReady;
 
-    // 3. Crossbowmen: Crossbow + Bolts + Armor(Head+Body)
     const xbowReady = takeArmor(Math.min(remXbow, remBolts));
     remXbow -= xbowReady;
     remBolts -= xbowReady;
 
-    // 4. Shield Infantry: Shield + 1H + Armor(Head+Body)
     const shieldInfReady = takeArmor(Math.min(remShield, rem1H));
     remShield -= shieldInfReady;
     rem1H -= shieldInfReady;
 
-    // 5. Pikemen / Polearm Infantry: Polearm + Armor(Head+Body)
     const pikeReady = takeArmor(remPole);
     remPole -= pikeReady;
 
-    // 6. Shock 2H Infantry: 2H Weapon + Armor(Head+Body)
     const shockReady = takeArmor(rem2H);
     rem2H -= shockReady;
 
-    // 7. Light Skirmishers (1H weapon without shield, still has Head+Body armor)
     const skirmisherReady = takeArmor(rem1H);
     rem1H -= skirmisherReady;
 
     const totalFullyEquippedSets =
       cavReady + archReady + xbowReady + shieldInfReady + pikeReady + shockReady + skirmisherReady;
 
-    // Cap against actual headcount (`soldiers`) to report active armed fighters vs spare reserve kits
     const armedSoldiers = soldiers > 0 ? Math.min(soldiers, totalFullyEquippedSets) : totalFullyEquippedSets;
     const spareFullKits = soldiers > 0 ? Math.max(0, totalFullyEquippedSets - soldiers) : 0;
 
-    // Partial soldiers: among remaining unequipped soldiers, how many at least have some weapon OR body armor?
     const leftoverWeapons =
       rem1H + rem2H + remPole + Math.min(remBow, remArrows) + Math.min(remXbow, remBolts);
     const remainingSoldiers = Math.max(0, soldiers - armedSoldiers);
     const partiallyArmedSoldiers = Math.min(remainingSoldiers, Math.max(remBody, leftoverWeapons));
     const nakedSoldiers = Math.max(0, remainingSoldiers - partiallyArmedSoldiers);
 
-    // Bottleneck diagnostics
     const bottlenecks = [];
-    const rawWarMounts = pools.horseMount + pools.camelMount;
-    const rawHarnesses = pools.horseHarness + pools.camelHarness;
     if (pools.horseMount > pools.horseHarness) {
-      bottlenecks.push(`Коней без седла/барда: ${pools.horseMount - pools.horseHarness} (нельзя вывести в бой без сбруи)`);
+      bottlenecks.push(`Коней без седла/барда: ${pools.horseMount - pools.horseHarness}`);
     }
     if (pools.camelMount > pools.camelHarness) {
-      bottlenecks.push(`Верблюдов без верблюжьего седла: ${pools.camelMount - pools.camelHarness}`);
+      bottlenecks.push(`Верблюдов без седла: ${pools.camelMount - pools.camelHarness}`);
     }
     if (pools.bow > pools.arrows) {
       bottlenecks.push(`Луков без колчанов стрел: ${pools.bow - pools.arrows}`);
@@ -1056,10 +1281,10 @@
       bottlenecks.push(`Арбалетов без болтов: ${pools.crossbow - pools.bolts}`);
     }
     if (soldiers > totalBody) {
-      bottlenecks.push(`Не хватает нагрудной брони: ${soldiers - totalBody} шт. на ${soldiers} солд.`);
+      bottlenecks.push(`Не хватает нагрудников: ${soldiers - totalBody}`);
     }
     if (soldiers > pools.head) {
-      bottlenecks.push(`Не хватает шлемов: ${soldiers - pools.head} шт. на ${soldiers} солд.`);
+      bottlenecks.push(`Не хватает шлемов: ${soldiers - pools.head}`);
     }
     const totalPrimaryWeapons =
       pools.one_handed +
@@ -1068,7 +1293,7 @@
       Math.min(pools.bow, pools.arrows) +
       Math.min(pools.crossbow, pools.bolts);
     if (soldiers > totalPrimaryWeapons) {
-      bottlenecks.push(`Не хватает основного оружия: ${soldiers - totalPrimaryWeapons} шт.`);
+      bottlenecks.push(`Не хватает оружия: ${soldiers - totalPrimaryWeapons}`);
     }
 
     const byClass = [
@@ -1097,16 +1322,48 @@
       totalGearPieces,
       minAttackGear,
       canAttack,
-      rawWarMounts,
-      rawHarnesses,
+      rawWarMounts: pools.horseMount + pools.camelMount,
+      rawHarnesses: pools.horseHarness + pools.camelHarness,
       pools,
       byClass,
       bottlenecks
     };
   }
 
+  const ARMY_TEMPLATES = Object.freeze([
+    {
+      id: "solo",
+      label: "Соло (1 боец)",
+      roles: { infantryShield: 1, shock2H: 0, pikemen: 0, archers: 0, crossbowmen: 0, cavalry: 0 }
+    },
+    {
+      id: "line20",
+      label: "Строй (20: щиты+пики+луки)",
+      roles: { infantryShield: 10, shock2H: 2, pikemen: 3, archers: 5, crossbowmen: 0, cavalry: 0 }
+    },
+    {
+      id: "antiPlate20",
+      label: "Анти-броня (20: булавы+арбал.)",
+      focus: "antiArmor",
+      roles: { infantryShield: 8, shock2H: 4, pikemen: 2, archers: 0, crossbowmen: 6, cavalry: 0 }
+    },
+    {
+      id: "siege25",
+      label: "Штурм + Саппорт (25 + палатка/телега)",
+      focus: "antiArmor",
+      support: { tent: 1, cart: 1, barricade: 2, stakes: 0, ladder6: 1, ladder12: 1, donkey: 0 },
+      roles: { infantryShield: 12, shock2H: 5, pikemen: 2, archers: 0, crossbowmen: 6, cavalry: 0 }
+    },
+    {
+      id: "cav10",
+      label: "Конный отряд (10 кав.)",
+      roles: { infantryShield: 0, shock2H: 0, pikemen: 0, archers: 0, crossbowmen: 0, cavalry: 10 }
+    }
+  ]);
+
   root.STRAT_ARMY = Object.freeze({
     ROLE_DEFS,
+    SUPPORT_SPECS,
     ARMY_TEMPLATES,
     computeVigor,
     normalizeCatalog,

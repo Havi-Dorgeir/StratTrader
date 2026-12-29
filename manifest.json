@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "StratTrader — StratLords Trade & Army Co-Pilot",
-  "version": "0.3.0",
-  "description": "Read-only штурман торговли и конструктор билдов армии для StratLords: точные цены рынка, маршруты, боеготовность по классам и подбор закупки экипировки.",
+  "version": "0.4.0",
+  "description": "Read-only штурман торговли и калькулятор билдов армии для StratLords: ДПС оружия, выгода стрел/болтов, саппорт-айтемы, авто-закупка по средствам и маршруты.",
   "icons": {
     "16": "icons/icon16.png",
     "48": "icons/icon48.png",
