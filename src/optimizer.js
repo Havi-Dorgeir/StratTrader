@@ -1136,6 +1136,396 @@
     return results;
   }
 
+  /**
+   * Count all clan combat parties and soldiers stationed in (or marching toward) every town/settlement.
+   * Resolves `attached_to_army_id` so attached clan parties inherit their host's node without double-counting,
+   * and excludes chartered caravans (`is_caravan`) & bandits (`is_bandit`).
+   */
+  function computeClanForcesByNode({ snapshot, myFactionId, currentNodeId = null, myArmyId = null }) {
+    if (!myFactionId || !Array.isArray(snapshot?.armies)) {
+      return {
+        hasClan: Boolean(myFactionId),
+        totalSquads: 0,
+        totalSoldiers: 0,
+        currentTown: null,
+        towns: []
+      };
+    }
+
+    const armyById = new Map();
+    for (const a of snapshot.armies) {
+      if (a?.id) armyById.set(a.id, a);
+    }
+
+    const nodeById = new Map();
+    for (const n of snapshot.nodes || []) {
+      if (n?.id) nodeById.set(n.id, n);
+    }
+
+    const resolveCarrier = (army) => {
+      let cur = army;
+      let hop = 0;
+      while (
+        cur &&
+        !cur.current_node_id &&
+        !cur.current_road_id &&
+        cur.attached_to_army_id &&
+        armyById.has(cur.attached_to_army_id) &&
+        hop++ < 4
+      ) {
+        cur = armyById.get(cur.attached_to_army_id);
+      }
+      return cur || army;
+    };
+
+    const byNode = new Map();
+    const ensureBucket = (nodeId) => {
+      if (!byNode.has(nodeId)) {
+        const node = nodeById.get(nodeId) || {};
+        const garrison =
+          node.owner_faction_id === myFactionId
+            ? Math.max(0, Math.floor(toNum(node.garrison ?? node.garrison_troops, 0)))
+            : 0;
+        byNode.set(nodeId, {
+          nodeId,
+          nodeName: node.name || "—",
+          nodeType: node.node_type || "town",
+          underSiege: Boolean(node.under_siege),
+          isCurrent: nodeId === currentNodeId,
+          squadCount: 0,
+          soldierCount: 0,
+          incomingSquads: 0,
+          incomingSoldiers: 0,
+          garrisonTroops: garrison,
+          squads: [],
+          incomingList: []
+        });
+      }
+      return byNode.get(nodeId);
+    };
+
+    let totalSquads = 0;
+    let totalSoldiers = 0;
+
+    for (const a of snapshot.armies) {
+      if (!a || a.is_bandit || a.is_caravan || a.merged_into_army_id) continue;
+      if (a.faction_id !== myFactionId) continue;
+
+      const troops = Math.max(0, Math.floor(toNum(a.troop_count, 0)));
+      totalSquads += 1;
+      totalSoldiers += troops;
+
+      const carrier = resolveCarrier(a);
+      const isMoving = Boolean(carrier.current_road_id || carrier.status === "moving");
+
+      if (!isMoving && carrier.current_node_id && nodeById.has(carrier.current_node_id)) {
+        const b = ensureBucket(carrier.current_node_id);
+        b.squadCount += 1;
+        b.soldierCount += troops;
+        b.squads.push({
+          id: a.id,
+          name: a.name || "—",
+          troops,
+          isYou: a.id === myArmyId,
+          status: carrier.status || "idle"
+        });
+      } else if (isMoving) {
+        const destId = carrier.route_destination_id || carrier.to_node_id;
+        if (destId && nodeById.has(destId)) {
+          const b = ensureBucket(destId);
+          b.incomingSquads += 1;
+          b.incomingSoldiers += troops;
+          b.incomingList.push({
+            id: a.id,
+            name: a.name || "—",
+            troops,
+            isYou: a.id === myArmyId,
+            arrivalAt: carrier.arrival_at || null
+          });
+        }
+      }
+    }
+
+    const towns = [...byNode.values()].filter((b) => b.squadCount > 0 || b.incomingSquads > 0);
+    for (const t of towns) {
+      t.squads.sort((x, y) => (x.isYou !== y.isYou ? (x.isYou ? -1 : 1) : y.troops - x.troops));
+      t.incomingList.sort((x, y) => y.troops - x.troops);
+    }
+
+    towns.sort((a, b) => {
+      if (a.isCurrent !== b.isCurrent) return a.isCurrent ? -1 : 1;
+      if (b.soldierCount !== a.soldierCount) return b.soldierCount - a.soldierCount;
+      return b.incomingSoldiers - a.incomingSoldiers;
+    });
+
+    const currentTown = currentNodeId ? byNode.get(currentNodeId) || null : null;
+
+    return {
+      hasClan: true,
+      totalSquads,
+      totalSoldiers,
+      currentTown,
+      towns
+    };
+  }
+
+  /**
+   * Demand-Split Advisor: When the #1 export route from the current town caps quantity due to
+   * destination Demand discount (`cappedByMargin`), checks if buying additional units on the SAME stock curve
+   * and selling the excess at the #2 buyer town increases total profit by >= 12% and >= 8g.
+   */
+  function computeSplitTradeAdvice({
+    currentRoutes,
+    townMap,
+    goodById,
+    townPricesById,
+    budget,
+    dishonourPct = 0,
+    goldPrecision2 = true,
+    townPricingActive = true
+  }) {
+    if (!Array.isArray(currentRoutes) || currentRoutes.length < 2) return null;
+    const r1 = currentRoutes[0];
+    const r2 = currentRoutes[1];
+    if (!r1 || !r2 || r1.fromId !== r2.fromId) return null;
+
+    const fromTown = townMap.get(r1.fromId);
+    const town2 = townMap.get(r2.toId);
+    if (!fromTown || !town2) return null;
+
+    const safeBudget = Math.max(0, toNum(budget, 0));
+    if (r1.totalCost >= safeBudget * 0.92 || r1.qty >= fromTown.trade_stock) return null;
+
+    const fromRows = townPricesById.get(fromTown.id);
+    const exportRow = fromRows?.find((r) => r.trade_good_id === fromTown.trade_good_id || r.is_export);
+    const rawExportBase = toNum(exportRow?.market_price ?? fromTown.export_price, 0);
+    if (rawExportBase <= 0) return null;
+
+    const baseBuy = applyDishonour(rawExportBase, dishonourPct);
+    const goodMeta = goodById?.get(fromTown.trade_good_id);
+    const isAdvanced = !goodMeta?.good_tier || goodMeta.good_tier === "advanced";
+    const demandCost = Math.max(1, Math.floor(toNum(goodMeta?.demand_cost, 1)));
+    const buyPool = townPricingActive && isAdvanced ? fromTown.stockPool : null;
+
+    const maxTotalBuy = maxAffordableQty(baseBuy, fromTown.trade_stock, safeBudget, buyPool, goldPrecision2);
+    if (maxTotalBuy <= r1.qty) return null;
+
+    const dest2Row = townPricesById.get(town2.id)?.find((r) => r.trade_good_id === fromTown.trade_good_id);
+    if (!dest2Row || dest2Row.is_export) return null;
+    const baseSell2 = toNum(dest2Row.current_price, 0);
+    if (baseSell2 <= 0) return null;
+
+    const sellPool2 =
+      townPricingActive && isAdvanced
+        ? makePool(town2.demandInfo.demand, town2.demandInfo.capacity, demandCost)
+        : null;
+    const maxSell2 = sellPool2
+      ? Math.floor(sellPool2.remaining / sellPool2.pointsPerUnit)
+      : town2.demandInfo.demand;
+
+    const maxExtra = Math.min(maxTotalBuy - r1.qty, maxSell2);
+    if (maxExtra <= 0) return null;
+
+    let bestExtra = 0;
+    let bestCombinedProfit = r1.totalProfit;
+    let bestCombinedCost = r1.totalCost;
+
+    // Sample candidate extra quantities (exact step for small caps, strided + fine search for large caps)
+    const step = maxExtra > 80 ? Math.ceil(maxExtra / 40) : 1;
+    for (let q2 = 1; q2 <= maxExtra; q2 += step) {
+      const totalBuyCost = quoteTradeRaw("buy", baseBuy, r1.qty + q2, buyPool, goldPrecision2).total;
+      if (totalBuyCost > safeBudget + 1e-6) break;
+      const rev2 = quoteTradeRaw("sell", baseSell2, q2, sellPool2, goldPrecision2).total;
+      const combProfit = roundCents(toCents(r1.totalRevenue + rev2) - toCents(totalBuyCost));
+      if (combProfit > bestCombinedProfit) {
+        bestCombinedProfit = combProfit;
+        bestExtra = q2;
+        bestCombinedCost = totalBuyCost;
+      }
+    }
+
+    if (step > 1 && bestExtra > 0) {
+      const lo = Math.max(1, bestExtra - step);
+      const hi = Math.min(maxExtra, bestExtra + step);
+      for (let q2 = lo; q2 <= hi; q2++) {
+        const totalBuyCost = quoteTradeRaw("buy", baseBuy, r1.qty + q2, buyPool, goldPrecision2).total;
+        if (totalBuyCost > safeBudget + 1e-6) continue;
+        const rev2 = quoteTradeRaw("sell", baseSell2, q2, sellPool2, goldPrecision2).total;
+        const combProfit = roundCents(toCents(r1.totalRevenue + rev2) - toCents(totalBuyCost));
+        if (combProfit > bestCombinedProfit) {
+          bestCombinedProfit = combProfit;
+          bestExtra = q2;
+          bestCombinedCost = totalBuyCost;
+        }
+      }
+    }
+
+    const extraProfit = roundCents(toCents(bestCombinedProfit) - toCents(r1.totalProfit));
+    if (bestExtra <= 0 || extraProfit < Math.max(8, r1.totalProfit * 0.1)) return null;
+
+    return {
+      totalQty: r1.qty + bestExtra,
+      q1: r1.qty,
+      town1Id: r1.toId,
+      town1Name: r1.toName,
+      q2: bestExtra,
+      town2Id: r2.toId,
+      town2Name: r2.toName,
+      combinedCost: bestCombinedCost,
+      combinedProfit: bestCombinedProfit,
+      extraProfit
+    };
+  }
+
+  /**
+   * Pack-Animal Logistics Optimizer: calculates speed boost and real minutes saved by adding donkeys.
+   */
+  function analyzePackAnimalUpgrade({ route, speedState, refSettings, donkeyPrice = 15 }) {
+    if (!route || !speedState || speedState.horse_allocation_version !== 1) return null;
+    if (route.loadedSpeedPct >= 93 || !(route.extraHorsesNeeded > 0) || !(route.distMin > 0)) return null;
+
+    const addDonkeys = Math.max(1, Math.min(route.extraHorsesNeeded, 15));
+    const simState = {
+      ...speedState,
+      horses: Math.max(0, Math.floor(toNum(speedState.horses, 0))) + addDonkeys
+    };
+    const upgraded = estimateSpeedWithCargo(simState, route.qty, refSettings, !route.isFromCurrent);
+    const newSpeedPct = Math.round(upgraded.speed * 100);
+    const gainPct = newSpeedPct - route.loadedSpeedPct;
+    if (gainPct < 6) return null;
+
+    const oldRealMin = Math.round(route.distMin / Math.max(0.2, route.loadedSpeedPct / 100));
+    const newRealMin = Math.round(route.distMin / Math.max(0.2, upgraded.speed));
+    const savedMin = oldRealMin - newRealMin;
+    if (savedMin < 4) return null;
+
+    return {
+      donkeys: addDonkeys,
+      cost: Math.round(addDonkeys * Math.max(1, toNum(donkeyPrice, 15))),
+      oldSpeedPct: route.loadedSpeedPct,
+      newSpeedPct,
+      savedMin
+    };
+  }
+
+  /**
+   * Step-by-Step Autopilot State Machine (and architectural foundation for future route automation).
+   */
+  function computeAutopilotState({
+    myArmy,
+    snapshotNodes,
+    currentNodeId,
+    inventoryAdvice,
+    currentRoutes,
+    routes
+  }) {
+    const nodes = snapshotNodes || [];
+    if (myArmy && (myArmy.status === "moving" || myArmy.current_road_id)) {
+      const destId = myArmy.route_destination_id || myArmy.to_node_id || null;
+      const destNode = nodes.find((n) => n.id === destId);
+      const arrivalMs = myArmy.arrival_at ? Date.parse(myArmy.arrival_at) : NaN;
+      const etaMs = Number.isFinite(arrivalMs) ? Math.max(0, arrivalMs - Date.now()) : null;
+      return {
+        phase: "TRANSIT",
+        destId,
+        destName: destNode?.name || "—",
+        etaMs,
+        arrivalAt: myArmy.arrival_at || null
+      };
+    }
+
+    if (Array.isArray(inventoryAdvice) && inventoryAdvice.length > 0) {
+      const first = inventoryAdvice[0];
+      const bestDest = first.topDestinations?.[0];
+      if (bestDest) {
+        if (bestDest.isCurrent && first.sellHereQty > 0) {
+          return {
+            phase: "SELL_HERE",
+            goodName: first.goodName,
+            qty: first.sellHereQty,
+            townId: bestDest.townId,
+            townName: bestDest.townName,
+            amount: first.sellHereTotal
+          };
+        }
+        return {
+          phase: "MOVE_TO_SELL",
+          goodName: first.goodName,
+          qty: first.quantity,
+          townId: bestDest.townId,
+          townName: bestDest.townName,
+          amount: bestDest.totalSale,
+          hours: bestDest.travelHours
+        };
+      }
+    }
+
+    if (Array.isArray(currentRoutes) && currentRoutes.length > 0) {
+      const r = currentRoutes[0];
+      return {
+        phase: "BUY_HERE",
+        goodName: r.goodName,
+        qty: r.qty,
+        fromId: r.fromId,
+        fromName: r.fromName,
+        toId: r.toId,
+        toName: r.toName,
+        profit: r.totalProfit
+      };
+    }
+
+    if (Array.isArray(routes) && routes.length > 0) {
+      const r = routes[0];
+      return {
+        phase: "MOVE_TO_BUY",
+        goodName: r.goodName,
+        qty: r.qty,
+        fromId: r.fromId,
+        fromName: r.fromName,
+        toId: r.toId,
+        toName: r.toName,
+        profit: r.totalProfit
+      };
+    }
+
+    return null;
+  }
+
+  /**
+   * Radar Threat Detector: checks player's current node and 1-hop road neighbors for hostile clan forces.
+   */
+  function checkImmediateThreats({ currentNodeId, myArmy, roads, dangerByNode, snapshotNodes }) {
+    if (!dangerByNode || dangerByNode.size === 0) return null;
+    const watchIds = new Set();
+    if (currentNodeId) watchIds.add(currentNodeId);
+    if (myArmy?.to_node_id) watchIds.add(myArmy.to_node_id);
+    if (myArmy?.from_node_id) watchIds.add(myArmy.from_node_id);
+
+    const anchors = [...watchIds];
+    for (const r of roads || []) {
+      if (!r?.is_active || toNum(r.travel_minutes, 999) > 45) continue;
+      if (anchors.includes(r.node_a_id)) watchIds.add(r.node_b_id);
+      if (anchors.includes(r.node_b_id)) watchIds.add(r.node_a_id);
+    }
+
+    let worst = null;
+    for (const nid of watchIds) {
+      const d = dangerByNode.get(nid);
+      if (d && d.hostileTroops > 0) {
+        if (!worst || d.hostileTroops > worst.hostileTroops) {
+          const node = (snapshotNodes || []).find((n) => n.id === nid);
+          worst = {
+            nodeId: nid,
+            nodeName: node?.name || "—",
+            hostileTroops: d.hostileTroops,
+            hostileArmies: d.hostileArmies
+          };
+        }
+      }
+    }
+    return worst;
+  }
+
   root.STRAT_OPTIMIZER = Object.freeze({
     getDishonourSurchargePct,
     makePool,
@@ -1152,6 +1542,11 @@
     computeRoutes,
     computeChains,
     computeVillageRawRoutes,
-    analyzeInventory
+    analyzeInventory,
+    computeClanForcesByNode,
+    computeSplitTradeAdvice,
+    analyzePackAnimalUpgrade,
+    computeAutopilotState,
+    checkImmediateThreats
   });
 })(globalThis);

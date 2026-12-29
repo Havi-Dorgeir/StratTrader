@@ -1,4 +1,4 @@
-/* StratTrader v0.5.0 — Clean, spacious, beginner-friendly StratLords UI */
+/* StratTrader v0.6.0 — Clean, spacious, multi-language StratLords UI */
 #st-toggle-btn {
   position: fixed;
   right: 18px;
@@ -647,6 +647,103 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 8px;
+}
+
+.st-footer-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.st-donate-pill {
+  background: rgba(244, 114, 182, 0.1);
+  border: 1px solid rgba(244, 114, 182, 0.32);
+  color: #f9a8d4;
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+
+.st-donate-pill:hover {
+  background: rgba(244, 114, 182, 0.2);
+  border-color: rgba(244, 114, 182, 0.55);
+}
+
+.st-donate-bar {
+  padding: 7px 14px;
+  background: rgba(31, 20, 24, 0.96);
+  border-top: 1px solid rgba(244, 114, 182, 0.28);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+}
+
+.st-autopilot-bar {
+  border: 1px solid rgba(214, 169, 93, 0.38);
+  border-radius: 9px;
+  background: rgba(28, 21, 14, 0.88);
+  padding: 7px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.4px;
+}
+
+.st-subtip {
+  margin-top: 3px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: rgba(15, 19, 14, 0.65);
+  border: 1px solid rgba(110, 231, 160, 0.24);
+  font-size: 11.1px;
+  line-height: 1.4;
+  color: #e6dfd1;
+}
+
+.st-lang-mini {
+  padding: 4px 6px;
+  border-radius: 6px;
+  border: 1px solid rgba(214, 169, 93, 0.34);
+  background: #231910;
+  color: #f4e1ba;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.st-import-box {
+  display: flex;
+  gap: 5px;
+  margin-top: 4px;
+}
+
+.st-import-box input {
+  flex: 1;
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(214, 169, 93, 0.38);
+  background: #150f0a;
+  color: #f4e6c9;
+  font-size: 11.3px;
+}
+
+.st-culture-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.st-badge-culture {
+  background: rgba(214, 169, 93, 0.16);
+  border-color: rgba(214, 169, 93, 0.42);
+  color: #f6dca2;
 }
 
 .st-link {

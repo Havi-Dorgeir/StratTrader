@@ -1,25 +1,31 @@
 <!DOCTYPE html>
-<html lang="ru">
+<html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <title>StratTrader</title>
+  <title>StratTrader v0.6.0</title>
   <style>
     body {
-      width: 300px;
+      width: 312px;
       margin: 0;
       padding: 14px;
       background: #1a140e;
       color: #f0e2c6;
       font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
-      font-size: 12.5px;
+      font-size: 12.3px;
+    }
+    .top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 6px;
     }
     h1 {
-      margin: 0 0 4px;
+      margin: 0;
       font-size: 15px;
       color: #f4d89f;
     }
     p {
-      margin: 6px 0;
+      margin: 7px 0;
       color: #bba88c;
       line-height: 1.45;
     }
@@ -29,26 +35,28 @@
       gap: 6px;
       margin-top: 10px;
     }
-    button {
-      padding: 9px 10px;
+    button, a.btn-link {
+      padding: 8px 10px;
       border-radius: 6px;
       border: 1px solid #d6a95d;
       background: linear-gradient(180deg, #b88a44 0%, #8e672e 100%);
       color: #16100a;
       font-weight: 700;
+      font-size: 12px;
       cursor: pointer;
+      text-align: center;
+      text-decoration: none;
     }
-    button.secondary {
+    button.secondary, a.secondary {
       background: #2f2317;
       border-color: rgba(214, 169, 93, 0.45);
       color: #f3dfb6;
     }
-    button:hover {
+    button:hover, a.btn-link:hover {
       filter: brightness(1.08);
     }
     .badge {
       display: inline-block;
-      margin-top: 4px;
       padding: 2px 6px;
       border-radius: 4px;
       font-size: 10.5px;
@@ -56,17 +64,51 @@
       border: 1px solid rgba(110, 231, 160, 0.4);
       color: #86efac;
     }
+    .donate-row {
+      margin-top: 10px;
+      padding-top: 8px;
+      border-top: 1px solid rgba(214, 169, 93, 0.18);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 11px;
+      color: #a99579;
+    }
+    .donate-links {
+      display: flex;
+      gap: 6px;
+    }
+    .donate-links a {
+      color: #f9a8d4;
+      text-decoration: none;
+      font-weight: 600;
+    }
+    .donate-links a:hover {
+      text-decoration: underline;
+    }
   </style>
 </head>
 <body>
-  <h1>StratTrader</h1>
-  <span class="badge">Простой интерфейс · v0.5.0</span>
-  <p>Откройте StratLords и нажмите кнопку <strong>StratTrader</strong> справа внизу (или <strong>Alt+T</strong>):</p>
-  <p>• <strong>💰 Торговля</strong> — куда выгоднее поехать прямо сейчас.<br/>• <strong>⚔ Армия</strong> — сколько людей одеты и авто-закупка в 1 клик.</p>
-  <div class="btn-row">
-    <button id="open-market">Рынок (Market)</button>
-    <button id="open-play" class="secondary">Карта (Play)</button>
+  <div class="top">
+    <h1>StratTrader</h1>
+    <span class="badge">v0.6.0 · 7 langs</span>
   </div>
+  <p id="p-desc">Open StratLords and click <strong>StratTrader</strong> at bottom-right (or press <strong>Alt+T</strong>):</p>
+  <p id="p-bullets">• <strong>💰 Trade</strong> — best routes, pack donkeys &amp; autopilot.<br/>• <strong>⚔ Army</strong> — clan forces by town, culture &amp; Vigor builds.</p>
+  <div class="btn-row">
+    <button id="open-market">Market</button>
+    <button id="open-play" class="secondary">Map (Play)</button>
+  </div>
+  <div class="donate-row">
+    <span id="p-sup">❤️ Support Havi:</span>
+    <div class="donate-links">
+      <a href="https://ko-fi.com/havidorgeir/" target="_blank" rel="noopener noreferrer">☕ Ko-fi</a>
+      <span>·</span>
+      <a href="https://send.monobank.ua/jar/6hBuKEWiqF" target="_blank" rel="noopener noreferrer">🫙 Monobank</a>
+    </div>
+  </div>
+  <script src="config.js"></script>
+  <script src="i18n.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

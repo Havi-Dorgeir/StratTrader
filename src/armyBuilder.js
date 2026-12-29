@@ -100,6 +100,92 @@
       .trim();
   }
 
+  const CULTURE_STYLE_MAP = new Map([
+    ["vlandia", "vlandian"],
+    ["vlandian", "vlandian"],
+    ["european", "european"],
+    ["western", "european"],
+    ["sturgia", "sturgian"],
+    ["sturgian", "sturgian"],
+    ["rus", "rus"],
+    ["vaegir", "rus"],
+    ["empire", "imperial"],
+    ["imperial", "imperial"],
+    ["byzantine", "imperial"],
+    ["battania", "battanian"],
+    ["battanian", "battanian"],
+    ["celtic", "battanian"],
+    ["highland", "battanian"],
+    ["aserai", "aserai"],
+    ["saracen", "saracen"],
+    ["arab", "saracen"],
+    ["arabian", "saracen"],
+    ["middle eastern", "saracen"],
+    ["middle_eastern", "saracen"],
+    ["khuzait", "khuzait"],
+    ["steppe", "steppe"],
+    ["eastern", "eastern"],
+    ["northern", "northern"],
+    ["nordic", "northern"]
+  ]);
+
+  function detectItemCulture(item) {
+    const rawStyle = String(item?.style || item?.bannerlord_stats?.culture || "")
+      .trim()
+      .toLowerCase()
+      .replace(/^culture\./, "");
+    if (rawStyle) {
+      if (CULTURE_STYLE_MAP.has(rawStyle)) return CULTURE_STYLE_MAP.get(rawStyle);
+      return rawStyle;
+    }
+
+    const probe = `${item?.bannerlord_item_id || ""} ${item?.icon_key || ""} ${item?.name || ""}`.toLowerCase();
+    if (/(?:^|[\s_])(vlandia|vlandian|swadian|frankish|norman)(?:$|[\s_0-9])|^vl_/.test(probe)) return "vlandian";
+    if (/(?:^|[\s_])(rus|vaegir)(?:$|[\s_0-9])/.test(probe)) return "rus";
+    if (/(?:^|[\s_])(sturgia|sturgian|norse|viking|huscarl|saxon|nordic)(?:$|[\s_0-9])|^stu_/.test(probe)) return "sturgian";
+    if (/(?:^|[\s_])(empire|imperial|cataphract|menavlion|spatha|paramerion|plumbata)(?:$|[\s_0-9])|^emp_|_emp_/.test(probe)) return "imperial";
+    if (/(?:^|[\s_])(battania|battanian|highland|falx|rhomphaia|fian|celtic|skaen)(?:$|[\s_0-9])|^bat_/.test(probe)) return "battanian";
+    if (/(?:^|[\s_])(aserai|mamluke|kaskara|flyssa|adarga)(?:$|[\s_0-9])|^ase_/.test(probe)) return "aserai";
+    if (/(?:^|[\s_])(saracen|arab|turban|bedouin|kufiya)(?:$|[\s_0-9])/.test(probe)) return "saracen";
+    if (/(?:^|[\s_])(khuzait|glaive|kontos)(?:$|[\s_0-9])|^khu_/.test(probe)) return "khuzait";
+    if (/(?:^|[\s_])(steppe|nomad|cuman)(?:$|[\s_0-9])/.test(probe)) return "steppe";
+    if (/(?:^|[\s_])(armet|bascinet|sugarloaf|pothelm|brigandine|klappvisor|spoleto|sallet|european|western)(?:$|[\s_0-9])/.test(probe)) return "european";
+    if (/(?:^|[\s_])(eastern|lamellar)(?:$|[\s_0-9])/.test(probe)) return "eastern";
+    return null;
+  }
+
+  function listAvailableCultures(catalog) {
+    const counts = new Map();
+    for (const it of catalog || []) {
+      if (!it?.purchasable || !it.culture) continue;
+      counts.set(it.culture, (counts.get(it.culture) || 0) + 1);
+    }
+    const order = [
+      "vlandian",
+      "european",
+      "sturgian",
+      "rus",
+      "imperial",
+      "battanian",
+      "aserai",
+      "saracen",
+      "khuzait",
+      "steppe",
+      "eastern",
+      "northern"
+    ];
+    return [...counts.entries()]
+      .map(([key, count]) => ({ key, count }))
+      .sort((a, b) => {
+        const ia = order.indexOf(a.key);
+        const ib = order.indexOf(b.key);
+        if (ia !== -1 && ib !== -1) return ia - ib;
+        if (ia !== -1) return -1;
+        if (ib !== -1) return 1;
+        return b.count - a.count || a.key.localeCompare(b.key);
+      });
+  }
+
   function computeVigor(item) {
     const gk = item?.group_key;
     const thresholds = VIGOR_THRESHOLDS[gk];
@@ -304,6 +390,7 @@
         groupKey: item.group_key,
         slotCategory,
         style: item.style || null,
+        culture: detectItemCulture(item),
         price,
         usingFallbackPrice: !(item.buy_price != null && Number(item.buy_price) > 0),
         sellPrice: toNum(item.sell_price, 0),
@@ -570,10 +657,37 @@
     return frontier;
   }
 
-  function buildMountPairFrontier(catalog, focus, customWeights, needQty = 1, useOwnedGear = false) {
+  function buildMountPairFrontier(catalog, focus, customWeights, needQty = 1, useOwnedGear = false, allowedCultures = null) {
     const qty = Math.max(1, Math.floor(toNum(needQty, 1)));
-    const mounts = catalog.filter((i) => i.purchasable && i.slotCategory === "mounts" && !i.isDonkey);
-    const harnesses = catalog.filter((i) => i.purchasable && i.slotCategory === "horse_armour");
+    const allMounts = catalog.filter((i) => i.purchasable && i.slotCategory === "mounts" && !i.isDonkey);
+    const allHarnesses = catalog.filter((i) => i.purchasable && i.slotCategory === "horse_armour");
+
+    let mounts = allMounts;
+    let harnesses = allHarnesses;
+    let usedFallback = false;
+
+    if (allowedCultures && allowedCultures.size > 0) {
+      const cMounts = allMounts.filter((m) => m.culture && allowedCultures.has(m.culture));
+      const cHarnesses = allHarnesses.filter((h) => h.culture && allowedCultures.has(h.culture));
+      if (cMounts.length > 0) {
+        mounts = cMounts;
+      } else {
+        usedFallback = true;
+      }
+      if (cHarnesses.length > 0) {
+        // Keep matching familyType compatibility; fallback only if no harness matches mount's familyType
+        const mountFamilies = new Set(mounts.map((m) => m.familyType));
+        const compatHarnesses = cHarnesses.filter((h) => mountFamilies.has(h.familyType));
+        if (compatHarnesses.length > 0) {
+          harnesses = compatHarnesses;
+        } else {
+          usedFallback = true;
+        }
+      } else {
+        usedFallback = true;
+      }
+    }
+
     const pairs = [];
 
     for (const m of mounts) {
@@ -592,7 +706,8 @@
           harness: h,
           price: m.price + h.price,
           effPrice: mEff + hEff,
-          score: mScore + hScore
+          score: mScore + hScore,
+          usedFallback
         });
       }
     }
@@ -756,7 +871,11 @@
 
     const focus = plan.combatFocus || "balanced";
     const customWeights = plan.weights || null;
-    const mountPairFrontier = buildMountPairFrontier(catalog, focus, customWeights);
+    const allowedCultures =
+      Array.isArray(plan.cultures) && plan.cultures.length > 0
+        ? new Set(plan.cultures.map((c) => String(c).toLowerCase()))
+        : null;
+    const cultureFallbackSlots = new Set();
 
     let requestedTotalFighters = 0;
     const requestedRoles = [];
@@ -791,28 +910,68 @@
           const mult = slot.ammoMultiplierFlag && plan[slot.ammoMultiplierFlag] ? 2 : 1;
 
           const needQty = r.count * mult;
+          const startMandatory = !slot.optional || Boolean(slot.flagOnly && plan[slot.flagOnly]);
           let frontier;
           if (slot.key === "mount_pair") {
-            frontier = buildMountPairFrontier(catalog, focus, customWeights, needQty, Boolean(plan.useOwnedGear));
+            frontier = buildMountPairFrontier(
+              catalog,
+              focus,
+              customWeights,
+              needQty,
+              Boolean(plan.useOwnedGear),
+              allowedCultures
+            );
+            if (frontier.some((f) => f.usedFallback)) {
+              cultureFallbackSlots.add(slot.label);
+            }
           } else {
-            const pool = catalog.filter(
+            const fullPool = catalog.filter(
               (i) =>
                 i.purchasable &&
                 i.slotCategory === slot.key &&
                 (i.vigor == null || i.vigor <= r.maxVigor)
             );
-            frontier = buildParetoFrontier(
-              pool,
-              focus,
-              slot.roleHint || r.def.id,
-              customWeights,
-              needQty,
-              Boolean(plan.useOwnedGear)
-            );
+            let activePool = fullPool;
+            if (allowedCultures) {
+              const cultPool = fullPool.filter((i) => i.culture && allowedCultures.has(i.culture));
+              const cultFrontier = buildParetoFrontier(
+                cultPool,
+                focus,
+                slot.roleHint || r.def.id,
+                customWeights,
+                needQty,
+                Boolean(plan.useOwnedGear)
+              );
+              if (cultFrontier.length > 0) {
+                frontier = cultFrontier;
+              } else if (startMandatory) {
+                // Mandatory weapon/ammo/armor slot has 0 items in chosen culture -> fallback so soldier stays armed
+                frontier = buildParetoFrontier(
+                  fullPool,
+                  focus,
+                  slot.roleHint || r.def.id,
+                  customWeights,
+                  needQty,
+                  Boolean(plan.useOwnedGear)
+                );
+                if (frontier.length > 0) cultureFallbackSlots.add(slot.label);
+              } else {
+                // Optional slot with 0 matching cultural items -> keep pure culture by skipping
+                frontier = [];
+              }
+            } else {
+              frontier = buildParetoFrontier(
+                activePool,
+                focus,
+                slot.roleHint || r.def.id,
+                customWeights,
+                needQty,
+                Boolean(plan.useOwnedGear)
+              );
+            }
           }
           if (!frontier.length) continue;
 
-          const startMandatory = !slot.optional || Boolean(slot.flagOnly && plan[slot.flagOnly]);
           nodes.push({
             roleId: r.def.id,
             roleTitle: r.def.title,
@@ -1105,20 +1264,28 @@
       shoppingList,
       presetLines: shoppingList.filter((l) => l.buyQty > 0).map((l) => [l.itemKey, l.buyQty]),
       fullPresetLines: shoppingList.filter((l) => l.totalQty > 0).map((l) => [l.itemKey, l.totalQty]),
+      cultureFallbackSlots: [...cultureFallbackSlots],
       warnings
     };
   }
 
   /**
-   * Mode B: Flexible Item Calculator across ALL 15 categories (including Arrows, Bolts, Thrown, Horse Armour, Siege/Support!)
-   * Supports sorting by `pareto` (best frontier), `rawPower` (max DPS/Armor/Quiver), `valuePerGold` (best stat per 1g), or `cheapest`.
+   * Mode B: Flexible Item Calculator across ALL 15 categories
+   * Supports filtering by Culture, Vigor (`all`, `lte1..5`, `eq1..6`), Damage Type, Price,
+   * and sorting by `pareto`, `rawPower`, `valuePerGold`, `cheapest`, or `culture`.
    */
-  function rankCatalogForBudget(catalog, filter, focus = "balanced", customWeights = null) {
+  function rankCatalogForBudget(catalog, filter, focus = "balanced", customWeights = null, planCultures = null) {
     const cat = filter.category || "one_handed";
     const maxP = toNum(filter.maxPrice, 9999);
     const dmgFilter = filter.damageType || "all";
     const sortBy = filter.sortBy || "pareto";
-    const maxVig = clamp(toNum(filter.maxVigor, 6), 1, 6);
+    const vigFilter = String(filter.vigorFilter || "all");
+    const legacyMaxVig = filter.maxVigor != null ? clamp(toNum(filter.maxVigor, 6), 1, 6) : 6;
+    const cultFilter = filter.culture || "all";
+    const planCultSet =
+      cultFilter === "all" && Array.isArray(planCultures) && planCultures.length > 0
+        ? new Set(planCultures.map((c) => String(c).toLowerCase()))
+        : null;
 
     const pool = catalog.filter((it) => {
       if (!it.purchasable) return false;
@@ -1131,7 +1298,25 @@
         return false;
       }
       if (cat === "mounts" && it.isDonkey) return false;
-      if (it.vigor != null && it.vigor > maxVig) return false;
+
+      // Culture filter (explicit dropdown overrides, else inherits active culture chips if selected)
+      if (cultFilter && cultFilter !== "all") {
+        if (it.culture !== cultFilter) return false;
+      } else if (planCultSet) {
+        if (!it.culture || !planCultSet.has(it.culture)) return false;
+      }
+
+      // Vigor filter (`all`, `lte1..lte5`, `eq1..eq6`)
+      if (vigFilter.startsWith("lte")) {
+        const lim = clamp(toNum(vigFilter.slice(3), 6), 1, 6);
+        if (it.vigor != null && it.vigor > lim) return false;
+      } else if (vigFilter.startsWith("eq")) {
+        const exact = clamp(toNum(vigFilter.slice(2), 1), 1, 6);
+        if (it.vigor !== exact) return false;
+      } else if (legacyMaxVig < 6) {
+        if (it.vigor != null && it.vigor > legacyMaxVig) return false;
+      }
+
       if (
         dmgFilter !== "all" &&
         ["one_handed", "two_handed", "polearm", "bow", "crossbow", "thrown"].includes(it.slotCategory)
@@ -1161,15 +1346,102 @@
       .filter((r) => r.score > 0);
 
     ranked.sort((a, b) => {
+      if (sortBy === "culture") {
+        const ca = a.item.culture || "zzz";
+        const cb = b.item.culture || "zzz";
+        if (ca !== cb) return ca.localeCompare(cb);
+        return b.score - a.score || a.item.price - b.item.price;
+      }
       if (sortBy === "rawPower") return b.score - a.score || a.item.price - b.item.price;
       if (sortBy === "valuePerGold") return b.valuePerGold - a.valuePerGold || b.score - a.score;
       if (sortBy === "cheapest") return a.item.price - b.item.price || b.score - a.score;
-      // Default: Pareto optimal items first, ordered by highest combat score within user's price cap
       if (a.isPareto !== b.isPareto) return a.isPareto ? -1 : 1;
       return b.score - a.score || a.item.price - b.item.price;
     });
 
-    return ranked.slice(0, 18);
+    return ranked.slice(0, 20);
+  }
+
+  /**
+   * Compact clan build share code (`STRAT1:...`) for 1-click Discord sharing & import.
+   */
+  function encodeShareCode(plan) {
+    const rolesCompact = {};
+    for (const [k, v] of Object.entries(plan.roles || {})) {
+      const cnt = Math.max(0, Math.floor(toNum(v?.count, 0)));
+      const vig = clamp(Math.floor(toNum(v?.maxVigor, 4)), 1, 6);
+      if (cnt > 0 || vig !== 4) rolesCompact[k] = [cnt, vig];
+    }
+    const supCompact = {};
+    for (const [k, v] of Object.entries(plan.support || {})) {
+      const q = Math.max(0, Math.floor(toNum(v, 0)));
+      if (q > 0) supCompact[k] = q;
+    }
+    const payload = {
+      v: 1,
+      m: plan.subMode === "pro" ? "pro" : "pro",
+      f: plan.combatFocus || "balanced",
+      c: Array.isArray(plan.cultures) ? plan.cultures : [],
+      da: plan.doubleAmmo ? 1 : 0,
+      th: plan.infantryThrown ? 1 : 0,
+      r: rolesCompact,
+      s: supCompact,
+      w: plan.weights || { dps: 100, speedReach: 100, accuracyAmmo: 100, armor: 100 }
+    };
+    const json = JSON.stringify(payload);
+    const bytes = new TextEncoder().encode(json);
+    let bin = "";
+    for (const b of bytes) bin += String.fromCharCode(b);
+    const b64 = btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    return `STRAT1:${b64}`;
+  }
+
+  function decodeShareCode(text) {
+    const m = String(text || "").match(/STRAT1:([A-Za-z0-9+/=_-]+)/);
+    if (!m) return null;
+    try {
+      let b64 = m[1].replace(/-/g, "+").replace(/_/g, "/");
+      while (b64.length % 4 !== 0) b64 += "=";
+      const bin = atob(b64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const parsed = JSON.parse(new TextDecoder().decode(bytes));
+      if (!parsed || parsed.v !== 1 || typeof parsed.r !== "object") return null;
+
+      const roles = {};
+      for (const roleId of Object.keys(ROLE_DEFS)) {
+        const pair = parsed.r?.[roleId];
+        roles[roleId] = {
+          count: Array.isArray(pair) ? Math.max(0, Math.min(500, Math.floor(toNum(pair[0], 0)))) : 0,
+          maxVigor: Array.isArray(pair) ? clamp(Math.floor(toNum(pair[1], 4)), 1, 6) : 4
+        };
+      }
+      const support = {};
+      for (const sp of SUPPORT_SPECS) {
+        support[sp.key] = Math.max(0, Math.min(50, Math.floor(toNum(parsed.s?.[sp.key], 0))));
+      }
+      return {
+        subMode: "pro",
+        combatFocus: ["balanced", "antiArmor", "budgetMass", "elite"].includes(parsed.f)
+          ? parsed.f
+          : "balanced",
+        cultures: Array.isArray(parsed.c) ? parsed.c.map((x) => String(x).toLowerCase()).slice(0, 12) : [],
+        doubleAmmo: Boolean(parsed.da),
+        infantryThrown: Boolean(parsed.th),
+        useOwnedGear: true,
+        autoScaleToBudget: true,
+        roles,
+        support,
+        weights: {
+          dps: clamp(toNum(parsed.w?.dps, 100), 50, 200),
+          speedReach: clamp(toNum(parsed.w?.speedReach, 100), 50, 200),
+          accuracyAmmo: clamp(toNum(parsed.w?.accuracyAmmo, 100), 50, 200),
+          armor: clamp(toNum(parsed.w?.armor, 100), 50, 200)
+        }
+      };
+    } catch {
+      return null;
+    }
   }
 
   /**
@@ -1389,11 +1661,15 @@
     SUPPORT_SPECS,
     ARMY_TEMPLATES,
     computeVigor,
+    detectItemCulture,
+    listAvailableCultures,
     normalizeCatalog,
     scoreItem,
     summarizeItemStats,
     optimizeArmyPlan,
     rankCatalogForBudget,
-    analyzePartyReadiness
+    analyzePartyReadiness,
+    encodeShareCode,
+    decodeShareCode
   });
 })(globalThis);

@@ -1,4 +1,4 @@
-/* global globalThis, STRAT_CONFIG, STRAT_EXT, STRAT_OPTIMIZER, STRAT_ARMY */
+/* global globalThis, STRAT_CONFIG, STRAT_EXT, STRAT_I18N, STRAT_OPTIMIZER, STRAT_ARMY */
 (function initStratTraderContent() {
   "use strict";
 
@@ -6,6 +6,7 @@
 
   const CFG = globalThis.STRAT_CONFIG;
   const EXT = globalThis.STRAT_EXT;
+  const I18N = globalThis.STRAT_I18N;
   const OPT = globalThis.STRAT_OPTIMIZER;
   const ARMY = globalThis.STRAT_ARMY;
 
@@ -15,9 +16,11 @@
 
   const state = {
     open: false,
-    tab: "trade", // trade | army | settings  (3 simple tabs!)
-    tradeView: "auto", // auto -> resolves to 'here' if in town with routes, else 'all' | 'chains' | 'hold'
+    tab: "trade", // trade | army | settings
+    tradeView: "auto", // auto -> 'here' | 'all' | 'chains' | 'hold'
     advancedOpen: false,
+    importBoxOpen: false,
+    donateOpen: false,
     loading: false,
     error: "",
     notice: "",
@@ -27,9 +30,11 @@
     cacheTs: 0,
     refCacheTs: 0,
     meleeDamageMap: null,
+    lastNotifiedArrivalKey: "",
+    lastNotifiedThreatKey: "",
     settings: { ...CFG.DEFAULT_SETTINGS },
     armyPlan: cloneDefaultArmyPlan(),
-    presetCustomName: "StratTrader Авто",
+    presetCustomName: "StratTrader Auto",
     data: {
       reference: null,
       overview: null,
@@ -43,6 +48,7 @@
       soldierPrices: null,
       partyEquip: null,
       catalog: [],
+      availableCultures: [],
       townPricesById: new Map(),
       townMap: new Map(),
       goodById: new Map(),
@@ -56,11 +62,28 @@
       currentRoutes: [],
       villageRoutes: [],
       inventoryAdvice: [],
+      splitAdvice: null,
+      packAdvice: null,
+      autopilot: null,
+      clanForces: null,
+      immediateThreat: null,
       readiness: null,
       armyOptimization: null,
       catalogRanking: []
     }
   };
+
+  function getLang() {
+    return I18N.resolveLanguage(state.settings.language || "auto");
+  }
+
+  function tr(key, ...args) {
+    return I18N.t(getLang(), key, ...args);
+  }
+
+  function cultName(cultureKey) {
+    return I18N.cultureLabel(getLang(), cultureKey);
+  }
 
   function isAppRoute() {
     return window.location.pathname.startsWith("/app");
@@ -70,7 +93,7 @@
     const n = Number(v);
     if (!Number.isFinite(n)) return "0g";
     const abs = Math.abs(n);
-    if (abs >= 100) return `${Math.round(n).toLocaleString("ru-RU")}g`;
+    if (abs >= 100) return `${Math.round(n).toLocaleString()}g`;
     return `${n.toFixed(1).replace(/\.0$/, "")}g`;
   }
 
@@ -81,22 +104,23 @@
   }
 
   function fmtHours(h) {
-    if (!Number.isFinite(h) || h <= 0) return "на месте";
-    if (h < 1) return `${Math.max(1, Math.round(h * 60))} мин`;
+    if (!Number.isFinite(h) || h <= 0) return tr("hereNow");
+    if (h < 1) return tr("minShort", Math.max(1, Math.round(h * 60)));
     const hrs = Math.floor(h);
     const mins = Math.round((h - hrs) * 60);
-    return mins > 0 ? `${hrs}ч ${mins}м` : `${hrs}ч`;
+    return mins > 0 ? tr("hrMinShort", hrs, mins) : tr("hrShort", hrs);
   }
 
   function fmtCountdown(isoStr) {
     if (!isoStr) return "—";
     const ms = Date.parse(isoStr) - Date.now();
-    if (!Number.isFinite(ms) || ms <= 0) return "обновление…";
+    if (!Number.isFinite(ms) || ms <= 0) return tr("refreshingSoon");
     const totalMin = Math.floor(ms / 60000);
     const d = Math.floor(totalMin / 1440);
     const h = Math.floor((totalMin % 1440) / 60);
     const m = totalMin % 60;
-    return d > 0 ? `${d}д ${h}ч` : `${h}ч ${m}м`;
+    if (d > 0) return tr("dayHrShort", d, h);
+    return h > 0 ? tr("hrMinShort", h, m) : tr("minShort", Math.max(1, m));
   }
 
   function escapeHtml(str) {
@@ -105,6 +129,70 @@
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;")
       .replace(/"/g, "&quot;");
+  }
+
+  // ---- Audio Chime & Browser Notification Beacon ----
+  function playChime(kind = "arrival") {
+    if (!state.settings.soundEnabled) return;
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      const now = ctx.currentTime;
+      const notes = kind === "threat" ? [523.25, 392.0, 523.25] : [523.25, 659.25, 783.99];
+      notes.forEach((freq, idx) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = kind === "threat" ? "triangle" : "sine";
+        osc.frequency.setValueAtTime(freq, now + idx * 0.14);
+        gain.gain.setValueAtTime(0.001, now + idx * 0.14);
+        gain.gain.exponentialRampToValueAtTime(0.07, now + idx * 0.14 + 0.03);
+        gain.gain.exponentialRampToValueAtTime(0.0008, now + idx * 0.14 + 0.22);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now + idx * 0.14);
+        osc.stop(now + idx * 0.14 + 0.24);
+      });
+      setTimeout(() => ctx.close?.().catch(() => {}), 1000);
+    } catch {
+      // ignore autoplay audio restrictions
+    }
+  }
+
+  function fireBrowserAlert(title, body, kind = "arrival") {
+    playChime(kind);
+    try {
+      if ("Notification" in window && Notification.permission === "granted") {
+        new Notification(title, { body });
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  function evaluateAlerts() {
+    if (!state.settings.alertsEnabled || state.isGuest) return;
+    const auto = state.computed.autopilot;
+    if (auto && auto.phase === "TRANSIT" && auto.etaMs != null && auto.etaMs <= 45000) {
+      const key = `${auto.destId}:${auto.arrivalAt || "soon"}`;
+      if (key !== state.lastNotifiedArrivalKey) {
+        state.lastNotifiedArrivalKey = key;
+        fireBrowserAlert(tr("alertArrivedTitle"), tr("alertArrivedBody", auto.destName), "arrival");
+      }
+    }
+
+    const threat = state.computed.immediateThreat;
+    if (threat && threat.hostileTroops > 0) {
+      const tKey = `${threat.nodeId}:${Math.round(threat.hostileTroops / 10)}`;
+      if (tKey !== state.lastNotifiedThreatKey) {
+        state.lastNotifiedThreatKey = tKey;
+        fireBrowserAlert(
+          tr("alertEnemyTitle"),
+          tr("alertEnemyBody", threat.hostileTroops, threat.nodeName),
+          "threat"
+        );
+      }
+    }
   }
 
   function parseSessionFromStorage() {
@@ -261,18 +349,19 @@
       if (res?.stratTraderArmyPlan) {
         const saved = res.stratTraderArmyPlan;
         const base = cloneDefaultArmyPlan();
-        // Migrate legacy `squad` subMode smoothly to `quick`
         const subMode = ["quick", "catalog", "pro"].includes(saved.subMode) ? saved.subMode : "quick";
         state.armyPlan = {
           ...base,
           ...saved,
           subMode,
+          cultures: Array.isArray(saved.cultures) ? saved.cultures : [],
           weights: { ...base.weights, ...(saved.weights || {}) },
           support: { ...base.support, ...(saved.support || {}) },
           roles: { ...base.roles, ...(saved.roles || {}) },
           catalogFilter: { ...base.catalogFilter, ...(saved.catalogFilter || {}) }
         };
       }
+      toggleBtn.title = tr("openTooltip");
       if (state.data.overview || state.data.catalog.length) recompute();
       render();
     });
@@ -308,22 +397,22 @@
 
   function getCurrentNodeId() {
     const army = getMyArmy();
-    if (army?.current_node_id) return army.current_node_id;
+    if (army?.current_node_id && !army.current_road_id) return army.current_node_id;
     return state.data.chartered?.main_party?.town_id || null;
   }
 
   function getLocationLabel() {
-    if (state.isGuest) return "Гость";
+    if (state.isGuest) return tr("guestLoc");
     const army = getMyArmy();
     const nodes = state.data.snapshot?.nodes || [];
-    if (army?.current_node_id) {
+    if (army?.current_node_id && !army.current_road_id && army.status !== "moving") {
       const node = nodes.find((n) => n.id === army.current_node_id);
       if (node) return node.name;
     }
     if (army?.current_road_id || army?.status === "moving") {
       const destId = army.route_destination_id || army.to_node_id;
       const dest = nodes.find((n) => n.id === destId);
-      return dest ? `→ ${dest.name}` : "В пути";
+      return dest ? `→ ${dest.name}` : tr("inTransit");
     }
     return state.data.chartered?.main_party?.town_name || "—";
   }
@@ -355,6 +444,11 @@
         state.data.speed?.individual_effective_speed ??
         1
     );
+  }
+
+  function getDonkeyPrice() {
+    const donkey = state.data.catalog.find((i) => i.purchasable && i.isDonkey);
+    return donkey ? donkey.price : 15;
   }
 
   function applyQuickPresetRoles(presetId, readiness, curSoldiers) {
@@ -420,7 +514,6 @@
       applyQuickPresetRoles("myParty", state.computed.readiness, curSoldiers);
     }
 
-    // In Quick mode, keep neutral weights & zero extra clutter so results are 100% predictable
     const planForOpt =
       state.armyPlan.subMode === "quick"
         ? {
@@ -445,7 +538,8 @@
       catalog,
       state.armyPlan.catalogFilter,
       state.armyPlan.combatFocus,
-      state.armyPlan.weights
+      state.armyPlan.weights,
+      state.armyPlan.cultures
     );
   }
 
@@ -453,10 +547,20 @@
     recomputeArmy();
 
     const { overview, inventory, snapshot, reference, relations, townPricesById } = state.data;
-    if (!overview) return;
-
     const myFactionId = snapshot?.viewer?.faction_id || relations?.my_faction_id || null;
     const myUserId = snapshot?.viewer?.user_id || null;
+    const myOwnArmyId = snapshot?.viewer?.army_id || null;
+    const currentNodeId = getCurrentNodeId();
+
+    state.computed.clanForces = OPT.computeClanForcesByNode({
+      snapshot,
+      myFactionId,
+      currentNodeId,
+      myArmyId: myOwnArmyId
+    });
+
+    if (!overview) return;
+
     const stanceByFaction = OPT.resolveClanStances(relations, myFactionId);
     const dangerByNode = OPT.buildDangerByNode(snapshot, stanceByFaction, myUserId);
 
@@ -475,7 +579,6 @@
     state.data.dangerByNode = dangerByNode;
     state.data.distEngine = distEngine;
 
-    const currentNodeId = getCurrentNodeId();
     const budget = getEffectiveBudget();
     const refSettings = reference?.settings || [];
     const dishonourPct = OPT.getDishonourSurchargePct(snapshot?.viewer?.honour ?? 0, refSettings);
@@ -545,25 +648,64 @@
       townPricingActive
     });
 
-    // Smart initial sub-view inside Trade tab
+    state.computed.splitAdvice = OPT.computeSplitTradeAdvice({
+      currentRoutes: state.computed.currentRoutes,
+      townMap,
+      goodById,
+      townPricesById,
+      budget,
+      dishonourPct,
+      goldPrecision2,
+      townPricingActive
+    });
+
+    const primaryRoute = state.computed.currentRoutes[0] || state.computed.routes[0] || null;
+    state.computed.packAdvice = OPT.analyzePackAnimalUpgrade({
+      route: primaryRoute,
+      speedState: state.data.speed,
+      refSettings,
+      donkeyPrice: getDonkeyPrice()
+    });
+
+    state.computed.autopilot = OPT.computeAutopilotState({
+      myArmy,
+      snapshotNodes: snapshot?.nodes || [],
+      currentNodeId,
+      inventoryAdvice: state.computed.inventoryAdvice,
+      currentRoutes: state.computed.currentRoutes,
+      routes: state.computed.routes
+    });
+
+    state.computed.immediateThreat = OPT.checkImmediateThreats({
+      currentNodeId,
+      myArmy,
+      roads: reference?.roads || [],
+      dangerByNode,
+      snapshotNodes: snapshot?.nodes || []
+    });
+
     if (state.tradeView === "auto") {
       state.tradeView = state.computed.currentRoutes.length > 0 ? "here" : "all";
     }
+
+    evaluateAlerts();
   }
 
-  async function refreshMarket(force = false) {
+  async function refreshMarket(force = false, silent = false) {
     if (state.loading) return;
     if (!force && state.data.overview && Date.now() - state.cacheTs < CFG.CACHE_TTL_MS) {
       recompute();
-      render();
+      if (!silent) render();
       return;
     }
 
     state.loading = true;
-    state.error = "";
-    state.notice = "";
-    state.successMsg = "";
-    render();
+    if (!silent) {
+      state.error = "";
+      state.notice = "";
+      state.successMsg = "";
+      render();
+    }
 
     try {
       const hasAuth = Boolean(getAccessToken());
@@ -604,6 +746,7 @@
       const catalog = militaryMarket?.items
         ? ARMY.normalizeCatalog(militaryMarket.items, meleeDamageMap)
         : [];
+      const availableCultures = ARMY.listAvailableCultures(catalog);
 
       state.data = {
         ...state.data,
@@ -619,41 +762,44 @@
         soldierPrices,
         partyEquip,
         catalog,
+        availableCultures,
         townPricesById
       };
 
-      if (state.isGuest) {
-        state.notice = "Вы не вошли в аккаунт: торговля рассчитана для примера на 500g. Войдите через Steam, чтобы видеть свой отряд.";
+      if (state.isGuest && !silent) {
+        state.notice = tr("guestNotice");
       }
 
       state.cacheTs = Date.now();
       state.lastUpdated = new Date();
       recompute();
     } catch (err) {
-      state.error =
-        err?.message === "AUTH_MISSING"
-          ? "Войдите в аккаунт на stratlords.online, чтобы загрузить данные."
-          : err?.message || String(err);
+      if (!silent) {
+        state.error =
+          err?.message === "AUTH_MISSING"
+            ? tr("authMissing")
+            : err?.message || String(err);
+      }
     } finally {
       state.loading = false;
-      render();
+      if (state.open || !silent) render();
     }
   }
 
   function saveToNativeGamePreset(presetName, lines) {
     const userId = getUserId();
     if (!userId) {
-      state.error = "Сначала войдите в свой аккаунт на stratlords.online.";
+      state.error = tr("authMissing");
       render();
       return;
     }
     if (!Array.isArray(lines) || lines.length === 0) {
-      state.notice = "Покупать ничего не нужно — все вещи из этого набора уже есть у вас на складе!";
+      state.notice = tr("nothingToBuy");
       render();
       return;
     }
 
-    const cleanName = String(presetName || "StratTrader Авто").trim().slice(0, 48) || "StratTrader Авто";
+    const cleanName = String(presetName || "StratTrader Auto").trim().slice(0, 48) || "StratTrader Auto";
     const existingPresetKey =
       Object.keys(window.localStorage).find(
         (k) => k.startsWith("stratlords.equipment-presets.v1:") && k.endsWith(`:${userId}`)
@@ -688,7 +834,7 @@
       // ignore
     }
 
-    state.successMsg = `✓ Готово! Список «${cleanName}» (${mergedLines.length} поз.) отправлен в игру. Теперь в городе откройте Снаряжение (Equipment Market) → выберите пресет «${cleanName}» → нажмите Load preset и Buy.`;
+    state.successMsg = tr("presetSavedToast", cleanName, mergedLines.length);
     state.error = "";
     render();
   }
@@ -696,12 +842,12 @@
   function addSingleItemToNativePreset(itemKey, itemName, qty) {
     const userId = getUserId();
     if (!userId) {
-      state.error = "Войдите в аккаунт на сайте, чтобы добавлять предметы в пресет.";
+      state.error = tr("authMissing");
       render();
       return;
     }
     const cleanQty = Math.max(1, Math.floor(Number(qty) || 1));
-    const presetName = "StratTrader Выбранное";
+    const presetName = "StratTrader Pick";
     const key =
       Object.keys(window.localStorage).find(
         (k) => k.startsWith("stratlords.equipment-presets.v1:") && k.endsWith(`:${userId}`)
@@ -731,7 +877,7 @@
       // ignore
     }
 
-    state.successMsg = `✓ Добавлено «${itemName} ×${cleanQty}» в пресет магазина «${presetName}».`;
+    state.successMsg = tr("itemAddedToast", itemName, cleanQty, presetName);
     render();
   }
 
@@ -780,10 +926,10 @@
       const input =
         document.querySelector('.trade-local-order input[type="number"]') ||
         findPageInputs('input[type="number"]').find((el) =>
-          [...(el.labels || [])].some((l) => /buy|куп/i.test(l.textContent))
+          [...(el.labels || [])].some((l) => /buy|куп|alım|kauf|kup|achat/i.test(l.textContent))
         );
       if (!input) {
-        state.notice = "Откройте страницу Market (/app/trade) на вашем городе, чтобы число автоматически вставилось в поле покупки.";
+        state.notice = tr("openTradePageBuyNotice");
         render();
         return;
       }
@@ -817,7 +963,7 @@
     }
 
     if (!input) {
-      state.notice = `Чтобы вставить количество на продажу, откройте вкладку Market (/app/trade) в текущем городе.`;
+      state.notice = tr("openTradePageSellNotice");
       render();
       return;
     }
@@ -830,7 +976,7 @@
   const toggleBtn = document.createElement("button");
   toggleBtn.id = "st-toggle-btn";
   toggleBtn.type = "button";
-  toggleBtn.title = "Открыть помощник StratTrader (Alt+T)";
+  toggleBtn.title = tr("openTooltip");
   toggleBtn.innerHTML = `<span class="st-dot"></span><span>StratTrader</span><span class="st-kbd">Alt+T</span>`;
   toggleBtn.addEventListener("click", () => {
     state.open = !state.open;
@@ -854,6 +1000,14 @@
     }
   });
 
+  // Automatically re-render when player changes language on StratLords site
+  window.addEventListener("sl-language-change", () => {
+    if (state.settings.language === "auto") {
+      toggleBtn.title = tr("openTooltip");
+      render();
+    }
+  });
+
   let lastPath = window.location.pathname;
   function syncRouteVisibility() {
     const onApp = isAppRoute();
@@ -872,16 +1026,98 @@
     }
   }, 900);
 
+  // Passive background polling for Arrival & Enemy Radar alerts when enabled
+  window.setInterval(() => {
+    if (state.settings.alertsEnabled && isAppRoute() && !state.loading) {
+      refreshMarket(true, true);
+    }
+  }, CFG.ALERT_POLL_MS);
+
   // =========================================================================
-  // TAB 1: 💰 ТОРГОВЛЯ (Clean, Step-by-Step, Beginner-Friendly)
+  // TAB 1: 💰 TRADE (Hero + Autopilot + Demand-Split + Pack Animals)
   // =========================================================================
+
+  function renderAutopilotBar() {
+    if (!state.settings.showAutopilot) return "";
+    const auto = state.computed.autopilot;
+    if (!auto) return "";
+
+    let stepText = "";
+    let actionHtml = "";
+
+    if (auto.phase === "TRANSIT") {
+      const etaLabel = auto.arrivalAt ? fmtCountdown(auto.arrivalAt) : "…";
+      stepText = tr("autoTransit", escapeHtml(auto.destName), escapeHtml(etaLabel));
+      if (auto.destId) {
+        actionHtml = `<a class="st-btn st-btn-xs" href="/app/play?selectedNode=${encodeURIComponent(auto.destId)}">${escapeHtml(tr("onMapBtn"))}</a>`;
+      }
+    } else if (auto.phase === "SELL_HERE") {
+      stepText = tr("autoStepSell", escapeHtml(auto.goodName), auto.qty, escapeHtml(auto.townName), fmtGold(auto.amount));
+      actionHtml = `<button class="st-btn st-btn-xs st-btn-primary" data-prefill-sell="${escapeHtml(auto.goodName)}" data-sell-qty="${auto.qty}" data-sell-idx="0">${escapeHtml(tr("autoDoBtn"))}</button>`;
+    } else if (auto.phase === "MOVE_TO_SELL") {
+      stepText = tr("autoStepMoveSell", escapeHtml(auto.townName), escapeHtml(auto.goodName), auto.qty, fmtHours(auto.hours));
+      actionHtml = `<a class="st-btn st-btn-xs st-btn-primary" href="/app/play?selectedNode=${encodeURIComponent(auto.townId)}">${escapeHtml(tr("autoDoBtn"))}</a>`;
+    } else if (auto.phase === "BUY_HERE") {
+      stepText = tr("autoStepBuyHere", escapeHtml(auto.goodName), auto.qty, escapeHtml(auto.toName), fmtGold(auto.profit));
+      actionHtml = `<button class="st-btn st-btn-xs st-btn-primary" data-prefill-buy="${auto.qty}" data-town-name="${escapeHtml(auto.fromName)}" data-town-id="${escapeHtml(auto.fromId)}">${escapeHtml(tr("autoDoBtn"))}</button>`;
+    } else if (auto.phase === "MOVE_TO_BUY") {
+      stepText = tr("autoStepMoveBuy", escapeHtml(auto.fromName), escapeHtml(auto.goodName), fmtGold(auto.profit));
+      actionHtml = `<a class="st-btn st-btn-xs st-btn-primary" href="/app/play?selectedNode=${encodeURIComponent(auto.fromId)}">${escapeHtml(tr("autoDoBtn"))}</a>`;
+    }
+
+    return `
+      <div class="st-autopilot-bar">
+        <div style="min-width:0;">
+          <div class="st-section-label" style="color:#ecc680;">${escapeHtml(tr("autoTitle"))}</div>
+          <div style="color:#f3e7d3;">${stepText}</div>
+        </div>
+        ${actionHtml}
+      </div>
+    `;
+  }
+
+  function renderPackAndSplitTips(forHere) {
+    const parts = [];
+    if (forHere && state.computed.splitAdvice) {
+      const sp = state.computed.splitAdvice;
+      parts.push(
+        `<div class="st-subtip">${tr(
+          "splitTip",
+          sp.totalQty,
+          sp.q1,
+          escapeHtml(sp.town1Name),
+          sp.q2,
+          escapeHtml(sp.town2Name),
+          fmtGold(sp.combinedProfit)
+        )} <button class="st-btn st-btn-xs" style="margin-left:4px;" data-prefill-buy="${sp.totalQty}" data-town-name="${escapeHtml(getLocationLabel())}" data-town-id="${escapeHtml(getCurrentNodeId() || "")}">${escapeHtml(tr("prefillBuyShort", sp.totalQty))}</button></div>`
+      );
+    }
+
+    const pk = state.computed.packAdvice;
+    if (pk) {
+      const donkeyItem = state.data.catalog.find((i) => i.purchasable && i.isDonkey);
+      const addDonkeyBtn = donkeyItem
+        ? ` <button class="st-btn st-btn-xs" data-add-donkeys="${pk.donkeys}" data-donkey-key="${escapeHtml(donkeyItem.itemKey)}" data-donkey-name="${escapeHtml(donkeyItem.name)}">${escapeHtml(tr("packAddBtn", pk.donkeys))}</button>`
+        : "";
+      parts.push(
+        `<div class="st-subtip">${tr(
+          "packTip",
+          pk.oldSpeedPct,
+          pk.donkeys,
+          fmtGold(pk.cost),
+          pk.newSpeedPct,
+          pk.savedMin
+        )}${addDonkeyBtn}</div>`
+      );
+    }
+    return parts.join("");
+  }
 
   function renderTradeHeroAdvice() {
     const inv = state.computed.inventoryAdvice;
     const hereRoutes = state.computed.currentRoutes;
     const topRoutes = state.computed.routes;
 
-    // Case 1: Player has goods in hold! Tell them clearly where to sell first.
     if (inv.length > 0 && state.tradeView !== "hold") {
       const first = inv[0];
       const bestDest = first.topDestinations[0];
@@ -889,43 +1125,66 @@
         return `
           <div class="st-hero">
             <div class="st-row">
-              <span class="st-hero-kicker">📦 У вас в трюме есть товар (${inv.length} вид.)</span>
-              <button class="st-btn st-btn-xs" data-trade-view="hold">Куда сдать →</button>
+              <span class="st-hero-kicker">${escapeHtml(tr("heroHoldKicker", inv.length))}</span>
+              <button class="st-btn st-btn-xs" data-trade-view="hold">${escapeHtml(tr("heroHoldBtn"))}</button>
             </div>
             <div class="st-hero-text">
-              <strong>${escapeHtml(first.goodName)} ×${first.quantity}</strong> лучше всего продать в <strong>${escapeHtml(bestDest.townName)}</strong> за <strong class="st-profit">${fmtGold(bestDest.totalSale)}</strong> (${fmtHours(bestDest.travelHours)} пути).
+              ${tr(
+                "heroHoldText",
+                escapeHtml(first.goodName),
+                first.quantity,
+                escapeHtml(bestDest.townName),
+                fmtGold(bestDest.totalSale),
+                fmtHours(bestDest.travelHours)
+              )}
             </div>
           </div>
         `;
       }
     }
 
-    // Case 2: Best export right from current town
     if (hereRoutes.length > 0) {
       const best = hereRoutes[0];
       return `
         <div class="st-hero">
-          <div class="st-hero-kicker">🎯 Лучшая сделка прямо из вашего города</div>
+          <div class="st-hero-kicker">${escapeHtml(tr("heroHereKicker"))}</div>
           <div class="st-hero-text">
-            Купите здесь <strong>${escapeHtml(best.goodName)} ×${best.qty}</strong> (за ${fmtGold(best.totalCost)}) и отвезите в <strong>${escapeHtml(best.toName)}</strong> → чистая прибыль <strong class="st-profit">+${fmtGold(best.totalProfit)}</strong> (~${fmtHours(best.tradeHours)}).
+            ${tr(
+              "heroHereText",
+              escapeHtml(best.goodName),
+              best.qty,
+              fmtGold(best.totalCost),
+              escapeHtml(best.toName),
+              fmtGold(best.totalProfit),
+              fmtHours(best.tradeHours)
+            )}
           </div>
+          ${renderPackAndSplitTips(true)}
           <div class="st-row" style="justify-content:flex-end;">
-            <button class="st-btn st-btn-xs st-btn-primary" data-prefill-buy="${best.qty}" data-town-name="${escapeHtml(best.fromName)}" data-town-id="${escapeHtml(best.fromId)}">Вставить ×${best.qty} в покупку</button>
-            <a class="st-btn st-btn-xs" href="/app/play?selectedNode=${encodeURIComponent(best.toId)}">${escapeHtml(best.toName)} на карте ↗</a>
+            <button class="st-btn st-btn-xs st-btn-primary" data-prefill-buy="${best.qty}" data-town-name="${escapeHtml(best.fromName)}" data-town-id="${escapeHtml(best.fromId)}">${escapeHtml(tr("prefillBuyHeroBtn", best.qty))}</button>
+            <a class="st-btn st-btn-xs" href="/app/play?selectedNode=${encodeURIComponent(best.toId)}">${escapeHtml(tr("townOnMapBtn", best.toName))}</a>
           </div>
         </div>
       `;
     }
 
-    // Case 3: Best route overall when outside a town
     if (topRoutes.length > 0) {
       const best = topRoutes[0];
       return `
         <div class="st-hero">
-          <div class="st-hero-kicker">🎯 Самый выгодный маршрут рядом</div>
+          <div class="st-hero-kicker">${escapeHtml(tr("heroAllKicker"))}</div>
           <div class="st-hero-text">
-            Идите в <strong>${escapeHtml(best.fromName)}</strong>, купите <strong>${escapeHtml(best.goodName)} ×${best.qty}</strong> и продайте в <strong>${escapeHtml(best.toName)}</strong> → чистая прибыль <strong class="st-profit">+${fmtGold(best.totalProfit)}</strong> (${fmtGold(best.goldPerHour)}/час).
+            ${tr(
+              "heroAllText",
+              escapeHtml(best.fromName),
+              escapeHtml(best.goodName),
+              best.qty,
+              escapeHtml(best.toName),
+              fmtGold(best.totalProfit),
+              fmtGold(best.goldPerHour)
+            )}
           </div>
+          ${renderPackAndSplitTips(false)}
         </div>
       `;
     }
@@ -935,14 +1194,14 @@
 
   function buildSimpleRouteBadges(r) {
     const b = [];
-    if (r.isFromCurrent) b.push(`<span class="st-badge st-badge-here">Вы здесь</span>`);
-    if (r.demandedHere) b.push(`<span class="st-badge st-badge-demand">🔥 Повышенный спрос</span>`);
-    if (r.fromHostile || r.toHostile) b.push(`<span class="st-badge st-badge-danger">⚔ Враждебный клан</span>`);
+    if (r.isFromCurrent) b.push(`<span class="st-badge st-badge-here">${escapeHtml(tr("badgeHere"))}</span>`);
+    if (r.demandedHere) b.push(`<span class="st-badge st-badge-demand">${escapeHtml(tr("badgeDemand"))}</span>`);
+    if (r.fromHostile || r.toHostile) b.push(`<span class="st-badge st-badge-danger">${escapeHtml(tr("badgeHostile"))}</span>`);
     const enemyTroops = (r.fromDanger?.hostileTroops || 0) + (r.toDanger?.hostileTroops || 0);
     const bandits = (r.fromDanger?.bandits || 0) + (r.toDanger?.bandits || 0);
-    if (enemyTroops > 0) b.push(`<span class="st-badge st-badge-danger">☠ Враги у города (~${enemyTroops})</span>`);
-    else if (bandits > 0) b.push(`<span class="st-badge st-badge-warn">Бандиты рядом (${bandits})</span>`);
-    if (r.toDemandPct < 25) b.push(`<span class="st-badge st-badge-warn">Мало спроса (${r.toDemandPct}%)</span>`);
+    if (enemyTroops > 0) b.push(`<span class="st-badge st-badge-danger">${escapeHtml(tr("badgeEnemies", enemyTroops))}</span>`);
+    else if (bandits > 0) b.push(`<span class="st-badge st-badge-warn">${escapeHtml(tr("badgeBandits", bandits))}</span>`);
+    if (r.toDemandPct < 25) b.push(`<span class="st-badge st-badge-warn">${escapeHtml(tr("badgeLowDemand", r.toDemandPct))}</span>`);
     return b.join("");
   }
 
@@ -950,35 +1209,52 @@
     const badgesHtml = buildSimpleRouteBadges(r);
     const totalTimeLabel =
       state.settings.includeApproachTime && r.approachHours > 0.05
-        ? `${fmtHours(r.effectiveHours)} (из них ${fmtHours(r.approachHours)} идти до ${escapeHtml(r.fromName)})`
+        ? tr("routeApproachNote", fmtHours(r.effectiveHours), fmtHours(r.approachHours), escapeHtml(r.fromName))
         : fmtHours(r.tradeHours);
 
     const actionBtn = r.isFromCurrent
-      ? `<button class="st-btn st-btn-xs st-btn-primary" data-prefill-buy="${r.qty}" data-town-name="${escapeHtml(r.fromName)}" data-town-id="${escapeHtml(r.fromId)}">Вставить ×${r.qty}</button>`
-      : `<button class="st-btn st-btn-xs" data-select-town="${escapeHtml(r.fromId)}" data-town-name="${escapeHtml(r.fromName)}">Открыть в Market</button>`;
+      ? `<button class="st-btn st-btn-xs st-btn-primary" data-prefill-buy="${r.qty}" data-town-name="${escapeHtml(r.fromName)}" data-town-id="${escapeHtml(r.fromId)}">${escapeHtml(tr("prefillBuyShort", r.qty))}</button>`
+      : `<button class="st-btn st-btn-xs" data-select-town="${escapeHtml(r.fromId)}" data-town-name="${escapeHtml(r.fromName)}">${escapeHtml(tr("openInMarket"))}</button>`;
+
+    const detailsLine1 =
+      tr("detailsBuyAvg", fmtGoldExact(r.buyUnitAvg)) +
+      (r.surchargePct > 0.5 ? escapeHtml(tr("detailsSurcharge", r.surchargePct.toFixed(1))) : "") +
+      escapeHtml(tr("detailsTax", r.fromTax));
+
+    const detailsLine2 =
+      tr("detailsSellAvg", fmtGoldExact(r.sellUnitAvg)) +
+      (r.toDiscountPct > 0.5 ? escapeHtml(tr("detailsDiscount", r.toDiscountPct.toFixed(1))) : "") +
+      escapeHtml(tr("detailsDemandPct", r.toDemandPct));
+
+    const detailsLine3 =
+      tr("detailsRoi", r.roiPct.toFixed(0)) +
+      (state.data.speed
+        ? escapeHtml(tr("detailsSpeed", r.loadedSpeedPct)) +
+          (r.extraHorsesNeeded > 0 ? escapeHtml(tr("detailsHorsesNeed", r.extraHorsesNeeded)) : "")
+        : "");
 
     return `
       <div class="st-card ${r.isFromCurrent ? "st-card-current" : ""} ${r.fromHostile || r.toHostile ? "st-card-hostile" : ""}">
         <div class="st-row">
           <div class="st-route-title">${escapeHtml(r.fromName)} → ${escapeHtml(r.toName)}</div>
-          <div class="st-profit-big">+${fmtGold(r.totalProfit)} <span class="st-muted" style="font-weight:600;">(${fmtGold(r.goldPerHour)}/ч)</span></div>
+          <div class="st-profit-big">+${fmtGold(r.totalProfit)} <span class="st-muted" style="font-weight:600;">(${fmtGold(r.goldPerHour)}/h)</span></div>
         </div>
         <div class="st-action-line">
-          Купи <span class="st-good-name">${escapeHtml(r.goodName)} ×${r.qty}</span> за <strong>${fmtGold(r.totalCost)}</strong> → продай за <strong>${fmtGold(r.totalRevenue)}</strong>
+          ${tr("routeBuySellLine", escapeHtml(r.goodName), r.qty, fmtGold(r.totalCost), fmtGold(r.totalRevenue))}
         </div>
-        <div class="st-muted">⏱ Время в пути: ${totalTimeLabel}</div>
+        <div class="st-muted">${escapeHtml(tr("routeTimeLine", totalTimeLabel))}</div>
         ${badgesHtml ? `<div class="st-badges">${badgesHtml}</div>` : ""}
         <details class="st-more">
-          <summary>Подробности расчёта</summary>
+          <summary>${escapeHtml(tr("detailsSummary"))}</summary>
           <div class="st-more-body">
-            Ср. цена покупки: <strong>${fmtGoldExact(r.buyUnitAvg)}</strong>${r.surchargePct > 0.5 ? ` (наценка малого склада +${r.surchargePct.toFixed(1)}%)` : ""} · Налог: ${r.fromTax}%<br/>
-            Ср. цена продажи: <strong>${fmtGoldExact(r.sellUnitAvg)}</strong>${r.toDiscountPct > 0.5 ? ` (скидка низкого спроса −${r.toDiscountPct.toFixed(1)}%)` : ""} · Спрос в городе: ${r.toDemandPct}%<br/>
-            Рентабельность: <strong>+${r.roiPct.toFixed(0)}%</strong>${state.data.speed ? ` · Скорость с этим грузом: ${r.loadedSpeedPct}%${r.extraHorsesNeeded > 0 ? ` (для макс. скорости не хватает ${r.extraHorsesNeeded} лош./ослов)` : ""}` : ""}
+            ${detailsLine1}<br/>
+            ${detailsLine2}<br/>
+            ${detailsLine3}
           </div>
         </details>
         <div class="st-row" style="justify-content:flex-end;gap:5px;">
           ${actionBtn}
-          <a class="st-btn st-btn-xs" href="/app/play?selectedNode=${encodeURIComponent(r.toId)}">На карте ↗</a>
+          <a class="st-btn st-btn-xs" href="/app/play?selectedNode=${encodeURIComponent(r.toId)}">${escapeHtml(tr("onMapBtn"))}</a>
         </div>
       </div>
     `;
@@ -986,7 +1262,7 @@
 
   function renderVillagesSection() {
     if (!state.computed.villageRoutes.length) {
-      return `<div class="st-card"><span class="st-muted">Сейчас на карте нет деревень с нераспроданным сырьём в наличии.</span></div>`;
+      return `<div class="st-card"><span class="st-muted">${escapeHtml(tr("noVillages"))}</span></div>`;
     }
     return state.computed.villageRoutes
       .slice(0, 8)
@@ -995,14 +1271,14 @@
         <div class="st-card ${v.isHere ? "st-card-current" : ""}">
           <div class="st-row">
             <div class="st-route-title">🏘 ${escapeHtml(v.villageName)} → ${escapeHtml(v.toName)}</div>
-            <div class="st-profit-big">+${fmtGold(v.totalProfit)} <span class="st-muted">(${fmtGold(v.goldPerHour)}/ч)</span></div>
+            <div class="st-profit-big">+${fmtGold(v.totalProfit)} <span class="st-muted">(${fmtGold(v.goldPerHour)}/h)</span></div>
           </div>
           <div class="st-action-line">
-            Сырьё: <span class="st-good-name">${escapeHtml(v.goodName)} ×${v.qty}</span> (по ~${fmtGoldExact(v.buyUnit)}) → продажа по <strong>${fmtGoldExact(v.sellUnit)}</strong>
+            ${tr("villageRawLine", escapeHtml(v.goodName), v.qty, fmtGoldExact(v.buyUnit), fmtGoldExact(v.sellUnit))}
           </div>
           <div class="st-row">
-            <span class="st-muted">⏱ Путь: ${fmtHours(v.effectiveHours)} · В деревне: ${v.stock} шт.</span>
-            <a class="st-btn st-btn-xs" href="/app/play?selectedNode=${encodeURIComponent(v.villageId)}">К деревне ↗</a>
+            <span class="st-muted">${escapeHtml(tr("villageMeta", fmtHours(v.effectiveHours), v.stock))}</span>
+            <a class="st-btn st-btn-xs" href="/app/play?selectedNode=${encodeURIComponent(v.villageId)}">${escapeHtml(tr("toVillageBtn"))}</a>
           </div>
         </div>
       `
@@ -1012,7 +1288,7 @@
 
   function renderChainsView() {
     if (!state.computed.chains.length) {
-      return `<div class="st-empty">Под ваш текущий бюджет выгодных двойных маршрутов пока нет.</div>`;
+      return `<div class="st-empty">${escapeHtml(tr("emptyChains"))}</div>`;
     }
     return state.computed.chains
       .slice(0, 12)
@@ -1023,26 +1299,26 @@
           <div class="st-card ${c.isFromCurrent ? "st-card-current" : ""}">
             <div class="st-row">
               <div class="st-route-title">${escapeHtml(l1.fromName)} → ${escapeHtml(l1.toName)} → ${escapeHtml(l2.toName)}</div>
-              <div class="st-profit-big">+${fmtGold(c.totalProfit)} <span class="st-muted">(${fmtGold(c.goldPerHour)}/ч)</span></div>
+              <div class="st-profit-big">+${fmtGold(c.totalProfit)} <span class="st-muted">(${fmtGold(c.goldPerHour)}/h)</span></div>
             </div>
             <div class="st-badges">
-              ${c.isFromCurrent ? `<span class="st-badge st-badge-here">Старт из вашего города</span>` : ""}
-              ${c.isRoundTrip ? `<span class="st-badge st-badge-demand">🔄 Возврат обратно</span>` : ""}
-              <span class="st-badge">Весь круг: ~${fmtHours(c.totalHours)}</span>
+              ${c.isFromCurrent ? `<span class="st-badge st-badge-here">${escapeHtml(tr("badgeStartHere"))}</span>` : ""}
+              ${c.isRoundTrip ? `<span class="st-badge st-badge-demand">${escapeHtml(tr("badgeRoundTrip"))}</span>` : ""}
+              <span class="st-badge">${escapeHtml(tr("badgeCycleTime", fmtHours(c.totalHours)))}</span>
             </div>
             <div class="st-chain-step">
-              <div><strong>Шаг 1:</strong> В ${escapeHtml(l1.fromName)} купи <span class="st-good-name">${escapeHtml(l1.goodName)} ×${l1.qty}</span> → продай в ${escapeHtml(l1.toName)} (<span class="st-profit">+${fmtGold(l1.totalProfit)}</span>)</div>
+              <div>${tr("chainStep1", escapeHtml(l1.fromName), escapeHtml(l1.goodName), l1.qty, escapeHtml(l1.toName), fmtGold(l1.totalProfit))}</div>
             </div>
             <div class="st-chain-step">
-              <div><strong>Шаг 2:</strong> Сразу в ${escapeHtml(l2.fromName)} купи <span class="st-good-name">${escapeHtml(l2.goodName)} ×${l2.qty}</span> → продай в ${escapeHtml(l2.toName)} (<span class="st-profit">+${fmtGold(l2.profit)}</span>)</div>
+              <div>${tr("chainStep2", escapeHtml(l2.fromName), escapeHtml(l2.goodName), l2.qty, escapeHtml(l2.toName), fmtGold(l2.profit))}</div>
             </div>
             <div class="st-row">
-              <span class="st-muted">У вас станет: <strong>${fmtGold(c.endGold)}</strong></span>
+              <span class="st-muted">${tr("chainEndGold", fmtGold(c.endGold))}</span>
               <div style="display:flex;gap:5px;">
                 ${
                   c.isFromCurrent
-                    ? `<button class="st-btn st-btn-xs st-btn-primary" data-prefill-buy="${l1.qty}" data-town-name="${escapeHtml(l1.fromName)}" data-town-id="${escapeHtml(l1.fromId)}">Вставить шаг 1 (×${l1.qty})</button>`
-                    : `<a class="st-btn st-btn-xs" href="/app/play?selectedNode=${encodeURIComponent(l1.fromId)}">Старт на карте ↗</a>`
+                    ? `<button class="st-btn st-btn-xs st-btn-primary" data-prefill-buy="${l1.qty}" data-town-name="${escapeHtml(l1.fromName)}" data-town-id="${escapeHtml(l1.fromId)}">${escapeHtml(tr("chainPrefillStep1", l1.qty))}</button>`
+                    : `<a class="st-btn st-btn-xs" href="/app/play?selectedNode=${encodeURIComponent(l1.fromId)}">${escapeHtml(tr("onMapBtn"))}</a>`
                 }
               </div>
             </div>
@@ -1063,14 +1339,14 @@
     const caravanCard = `
       <div class="st-card">
         <div class="st-row">
-          <strong>Авто-караван и обновление рынка</strong>
-          <span class="st-muted">Новые цены через: <strong>${escapeHtml(cycleLeft)}</strong></span>
+          <strong>${escapeHtml(tr("caravanCardTitle"))}</strong>
+          <span class="st-muted">${tr("nextRefreshIn", escapeHtml(cycleLeft))}</span>
         </div>
         ${
           hasCharter
-            ? `<div class="st-profit">✓ Ваш автономный караван (Chartered Caravan) активно торгует</div>`
+            ? `<div class="st-profit">${escapeHtml(tr("caravanActive"))}</div>`
             : `
-          <div class="st-muted">До покупки автономного каравана (${charterCost}g) осталось накопить: <strong>${fmtGold(rem)}</strong></div>
+          <div class="st-muted">${tr("caravanSaveLeft", charterCost, fmtGold(rem))}</div>
           <div class="st-progress"><div class="st-progress-bar" style="width:${pct}%"></div></div>
         `
         }
@@ -1078,7 +1354,7 @@
     `;
 
     if (!state.computed.inventoryAdvice.length) {
-      return caravanCard + `<div class="st-empty">В трюме сейчас нет торговых товаров. Выберите вкладку «Отсюда» или «Вся карта», чтобы найти выгодную закупку.</div>`;
+      return caravanCard + `<div class="st-empty">${escapeHtml(tr("emptyHold"))}</div>`;
     }
 
     let sellableIdx = 0;
@@ -1092,12 +1368,12 @@
             return `
               <tr>
                 <td>
-                  <a class="st-link" href="/app/play?selectedNode=${encodeURIComponent(d.townId)}">${escapeHtml(d.townName)}</a>${d.isCurrent ? " (здесь)" : ""}
-                  ${d.demandedHere ? ` <span class="st-badge st-badge-demand">🔥 Спрос</span>` : ""}
+                  <a class="st-link" href="/app/play?selectedNode=${encodeURIComponent(d.townId)}">${escapeHtml(d.townName)}</a>${d.isCurrent ? escapeHtml(tr("hereParen")) : ""}
+                  ${d.demandedHere ? ` <span class="st-badge st-badge-demand">🔥</span>` : ""}
                 </td>
                 <td style="text-align:right;font-weight:700;">${fmtGold(d.totalSale)}</td>
                 <td style="text-align:right;" class="${deltaCls}">${d.isCurrent || item.sellHereQty === 0 ? "—" : (delta >= 0 ? "+" : "") + fmtGold(delta)}</td>
-                <td style="text-align:right;" class="st-muted">${d.isCurrent ? "здесь" : fmtHours(d.travelHours)}</td>
+                <td style="text-align:right;" class="st-muted">${d.isCurrent ? escapeHtml(tr("hereWord")) : fmtHours(d.travelHours)}</td>
               </tr>
             `;
           })
@@ -1105,16 +1381,16 @@
 
         const sellHereBtn =
           !item.isLocalExport && item.sellHereQty > 0
-            ? `<button class="st-btn st-btn-xs" data-prefill-sell="${escapeHtml(item.goodName)}" data-sell-qty="${item.sellHereQty}" data-sell-idx="${mySellIdx}">Продать здесь ×${item.sellHereQty} за ${fmtGold(item.sellHereTotal)}</button>`
+            ? `<button class="st-btn st-btn-xs" data-prefill-sell="${escapeHtml(item.goodName)}" data-sell-qty="${item.sellHereQty}" data-sell-idx="${mySellIdx}">${escapeHtml(tr("sellHereBtn", item.sellHereQty, fmtGold(item.sellHereTotal)))}</button>`
             : "";
 
         return `
           <div class="st-card">
             <div class="st-row">
               <div class="st-route-title">📦 ${escapeHtml(item.goodName)} ×${item.quantity}</div>
-              <span class="st-muted">${item.isLocalExport ? "Производится здесь (везите в другой город)" : item.sellHereQty > 0 ? `Здесь дадут: ${fmtGold(item.sellHereTotal)}` : ""}</span>
+              <span class="st-muted">${item.isLocalExport ? escapeHtml(tr("localExportHold")) : item.sellHereQty > 0 ? escapeHtml(tr("sellHereGives", fmtGold(item.sellHereTotal))) : ""}</span>
             </div>
-            <div class="st-muted">Куда выгоднее всего отвезти (и разница к продаже здесь):</div>
+            <div class="st-muted">${escapeHtml(tr("bestSellDestCaption"))}</div>
             <table class="st-mini-table"><tbody>${rows}</tbody></table>
             ${sellHereBtn ? `<div class="st-row" style="justify-content:flex-end;">${sellHereBtn}</div>` : ""}
           </div>
@@ -1131,10 +1407,10 @@
 
     const pills = `
       <div class="st-pills">
-        <button class="st-pill ${view === "here" ? "st-active" : ""}" data-trade-view="here">Отсюда (${state.computed.currentRoutes.length})</button>
-        <button class="st-pill ${view === "all" ? "st-active" : ""}" data-trade-view="all">Вся карта</button>
-        <button class="st-pill ${view === "chains" ? "st-active" : ""}" data-trade-view="chains">Туда-обратно</button>
-        <button class="st-pill ${view === "hold" ? "st-active" : ""}" data-trade-view="hold">Трюм (${holdCount})</button>
+        <button class="st-pill ${view === "here" ? "st-active" : ""}" data-trade-view="here">${escapeHtml(tr("pillHere", state.computed.currentRoutes.length))}</button>
+        <button class="st-pill ${view === "all" ? "st-active" : ""}" data-trade-view="all">${escapeHtml(tr("pillAll"))}</button>
+        <button class="st-pill ${view === "chains" ? "st-active" : ""}" data-trade-view="chains">${escapeHtml(tr("pillChains"))}</button>
+        <button class="st-pill ${view === "hold" ? "st-active" : ""}" data-trade-view="hold">${escapeHtml(tr("pillHold", holdCount))}</button>
       </div>
     `;
 
@@ -1147,14 +1423,14 @@
       const list = view === "here" ? state.computed.currentRoutes : state.computed.routes;
       const villageToggle = `
         <div class="st-row" style="padding:0 2px;">
-          <span class="st-muted">${
+          <span class="st-muted">${escapeHtml(
             view === "here"
-              ? `Товары из города ${escapeHtml(getLocationLabel())}`
-              : `Лучшие одиночные рейсы (${list.length})`
-          }</span>
+              ? tr("goodsFromTown", getLocationLabel())
+              : tr("bestSingleTrips", list.length)
+          )}</span>
           <label class="st-checkbox" style="font-size:11px;">
             <input type="checkbox" id="st-toggle-villages" ${state.settings.showVillages ? "checked" : ""} />
-            <span>🏘 + Сырьё деревень (${state.computed.villageRoutes.length})</span>
+            <span>${escapeHtml(tr("villagesToggle", state.computed.villageRoutes.length))}</span>
           </label>
         </div>
       `;
@@ -1162,55 +1438,141 @@
       const routesHtml = list.length
         ? list.slice(0, 14).map(renderCleanRouteCard).join("")
         : view === "here"
-        ? `<div class="st-empty">Вы сейчас не в городе (или местный товар не приносит прибыли). Переключитесь на <strong>«Вся карта»</strong>.</div>`
-        : `<div class="st-empty">Прибыльных маршрутов под текущие фильтры не найдено.</div>`;
+        ? `<div class="st-empty">${tr("emptyHereRoutes")}</div>`
+        : `<div class="st-empty">${escapeHtml(tr("emptyAllRoutes"))}</div>`;
 
       const villagesHtml = state.settings.showVillages
-        ? `<div class="st-section-label">Деревни с дешёвым сырьём в наличии</div>` + renderVillagesSection()
+        ? `<div class="st-section-label">${escapeHtml(tr("villagesHeader"))}</div>` + renderVillagesSection()
         : "";
 
       content = villageToggle + villagesHtml + routesHtml;
     }
 
-    return renderTradeHeroAdvice() + pills + content;
+    return renderAutopilotBar() + renderTradeHeroAdvice() + pills + content;
   }
 
   // =========================================================================
-  // TAB 2: ⚔ АРМИЯ (Simple Quick Mode + Item Finder + Pro Custom Mode)
+  // TAB 2: ⚔ ARMY (Clan Forces by Town + Culture/Vigor Filters + Discord Share)
   // =========================================================================
+
+  function renderClanForcesCard() {
+    const cf = state.computed.clanForces;
+    if (!cf || state.isGuest) return "";
+    if (!cf.hasClan) return "";
+    if (!cf.towns.length) return "";
+
+    const here = cf.currentTown;
+    const hereHtml = here
+      ? `<div class="st-action-line">
+          ${tr("clanHereBanner", escapeHtml(here.nodeName), here.squadCount, here.soldierCount)}
+          ${here.incomingSquads > 0 ? `<span class="st-good-name">${escapeHtml(tr("clanIncomingShort", here.incomingSquads, here.incomingSoldiers))}</span>` : ""}
+          ${here.garrisonTroops > 0 ? `<span class="st-muted">${escapeHtml(tr("clanGarrisonShort", here.garrisonTroops))}</span>` : ""}
+        </div>`
+      : "";
+
+    const townRows = cf.towns
+      .slice(0, 12)
+      .map((t) => {
+        const squadLines = [
+          ...t.squads.map(
+            (sq) =>
+              `<div class="st-muted">• ${escapeHtml(tr("clanSquadRow", sq.name, sq.troops))}${sq.isYou ? `<strong class="st-profit">${escapeHtml(tr("clanYouTag"))}</strong>` : ""}</div>`
+          ),
+          ...t.incomingList.map(
+            (sq) =>
+              `<div class="st-muted">• ${escapeHtml(tr("clanSquadRow", sq.name, sq.troops))}${escapeHtml(tr("clanEnRouteTag", sq.arrivalAt ? fmtCountdown(sq.arrivalAt) : "…"))}</div>`
+          )
+        ].join("");
+
+        return `
+          <tr>
+            <td>
+              <a class="st-link" href="/app/play?selectedNode=${encodeURIComponent(t.nodeId)}">${escapeHtml(t.nodeName)}</a>
+              ${t.isCurrent ? ` <span class="st-badge st-badge-here">${escapeHtml(tr("hereWord"))}</span>` : ""}
+              ${t.underSiege ? ` <span class="st-badge st-badge-danger">⚔</span>` : ""}
+              ${squadLines ? `<details class="st-more"><summary>${t.squadCount} ⚔${t.incomingSquads > 0 ? ` +${t.incomingSquads} →` : ""}</summary><div class="st-more-body">${squadLines}</div></details>` : ""}
+            </td>
+            <td style="text-align:right;white-space:nowrap;vertical-align:top;">
+              <strong class="st-profit">${t.soldierCount}</strong>
+              ${t.incomingSoldiers > 0 ? `<span class="st-good-name"> (+${t.incomingSoldiers})</span>` : ""}
+              ${t.garrisonTroops > 0 ? `<div class="st-muted">+${t.garrisonTroops} gar.</div>` : ""}
+            </td>
+          </tr>
+        `;
+      })
+      .join("");
+
+    return `
+      <div class="st-card">
+        <div class="st-row">
+          <div class="st-route-title">${escapeHtml(tr("clanCardTitle"))}</div>
+          <span class="st-badge st-badge-culture">${escapeHtml(tr("clanTotalSummary", cf.totalSquads, cf.totalSoldiers))}</span>
+        </div>
+        ${hereHtml}
+        <details class="st-more" ${here && here.squadCount > 1 ? "" : ""}>
+          <summary>${escapeHtml(tr("clanShowAllTowns", cf.towns.length))}</summary>
+          <div class="st-more-body">
+            <table class="st-mini-table"><tbody>${townRows}</tbody></table>
+          </div>
+        </details>
+      </div>
+    `;
+  }
 
   function renderArmyStatusCard() {
     const r = state.computed.readiness;
     if (!r) {
-      return `<div class="st-card"><span class="st-muted">Войдите в аккаунт на сайте, чтобы увидеть, сколько ваших солдат одеты к бою.</span></div>`;
+      return `<div class="st-card"><span class="st-muted">${escapeHtml(tr("armyLoginHint"))}</span></div>`;
     }
 
     const classPills = r.byClass
-      .map(
-        (c) => `
-        <div class="st-class-pill ${c.count > 0 ? "st-has-units" : ""}">
-          <span>${escapeHtml(c.label)}</span>
-          <strong class="${c.count > 0 ? "st-profit" : "st-muted"}">${c.count}</strong>
-        </div>
-      `
-      )
+      .map((c) => {
+        const localizedRole = tr(`role_${c.id}`) !== `role_${c.id}` ? tr(`role_${c.id}`) : c.label;
+        return `
+          <div class="st-class-pill ${c.count > 0 ? "st-has-units" : ""}">
+            <span>${escapeHtml(localizedRole)}</span>
+            <strong class="${c.count > 0 ? "st-profit" : "st-muted"}">${c.count}</strong>
+          </div>
+        `;
+      })
       .join("");
 
     const hintHtml = r.bottlenecks.length
-      ? `<div class="st-muted" style="color:#fcd34d;">Чего не хватает на складе: ${r.bottlenecks.slice(0, 3).map(escapeHtml).join(" · ")}</div>`
-      : `<div class="st-muted" style="color:#86efac;">✓ Все солдаты отряда полностью экипированы!</div>`;
+      ? `<div class="st-muted" style="color:#fcd34d;">${escapeHtml(tr("missingGear", r.bottlenecks.slice(0, 3).join(" · ")))}</div>`
+      : `<div class="st-muted" style="color:#86efac;">${escapeHtml(tr("allEquipped"))}</div>`;
 
     return `
       <div class="st-card ${r.armedSoldiers >= r.soldiers && r.soldiers > 0 ? "st-card-current" : ""}">
         <div class="st-row">
-          <div class="st-route-title">Готовы к бою (шлем + броня + оружие)</div>
+          <div class="st-route-title">${escapeHtml(tr("readyTitle"))}</div>
           <span class="${r.readinessPct >= 100 ? "st-profit-big" : r.readinessPct >= 50 ? "st-good-name" : "st-loss"}" style="font-weight:800;">
-            ${r.armedSoldiers} из ${r.soldiers} солд.
+            ${escapeHtml(tr("readyCount", r.armedSoldiers, r.soldiers))}
           </span>
         </div>
         <div class="st-progress"><div class="st-progress-bar" style="width:${Math.min(100, r.readinessPct)}%"></div></div>
         <div class="st-class-grid">${classPills}</div>
         ${hintHtml}
+      </div>
+    `;
+  }
+
+  function renderCultureChipBar() {
+    const avail = state.data.availableCultures || [];
+    if (!avail.length) return "";
+    const selected = new Set(state.armyPlan.cultures || []);
+
+    const chips = [
+      `<button type="button" class="st-btn st-btn-chip ${selected.size === 0 ? "st-chip-active" : ""}" data-culture-clear="1">${escapeHtml(tr("cultureAllChip"))}</button>`,
+      ...avail.map(
+        (c) =>
+          `<button type="button" class="st-btn st-btn-chip ${selected.has(c.key) ? "st-chip-active" : ""}" data-culture-toggle="${escapeHtml(c.key)}">${escapeHtml(cultName(c.key))} <span class="st-muted">(${c.count})</span></button>`
+      )
+    ].join("");
+
+    return `
+      <div class="st-field" style="margin-top:4px;">
+        <label>${escapeHtml(tr("cultureBarLabel"))}</label>
+        <div class="st-culture-strip">${chips}</div>
       </div>
     `;
   }
@@ -1223,6 +1585,10 @@
     const scaleBanner = opt.scaledDownNote
       ? `<div class="st-info">${escapeHtml(opt.scaledDownNote)}</div>`
       : "";
+    const cultWarn =
+      opt.cultureFallbackSlots && opt.cultureFallbackSlots.length > 0
+        ? `<div class="st-info">${escapeHtml(tr("cultureFallbackWarn", opt.cultureFallbackSlots.join(", ")))}</div>`
+        : "";
     const warnHtml = opt.warnings.length
       ? `<div class="st-error">${opt.warnings.map(escapeHtml).join("<br/>")}</div>`
       : "";
@@ -1233,7 +1599,7 @@
         <tr>
           <td>
             <strong>${escapeHtml(l.name)}</strong>
-            ${l.ownedUsed > 0 ? `<span class="st-muted">(уже есть ${l.ownedUsed})</span>` : ""}
+            ${l.ownedUsed > 0 ? `<span class="st-muted">${escapeHtml(tr("ownedAlreadyNote", l.ownedUsed))}</span>` : ""}
             ${l.stockWarning ? `<span class="st-badge st-badge-danger">${escapeHtml(l.stockWarning)}</span>` : ""}
           </td>
           <td style="text-align:right;white-space:nowrap;">×${l.buyQty}</td>
@@ -1245,65 +1611,78 @@
 
     const roleBreakdownHtml = opt.roleResults
       .map((rr) => {
+        const roleLabel = tr(`role_${rr.roleId}`) !== `role_${rr.roleId}` ? tr(`role_${rr.roleId}`) : rr.roleTitle;
         const lines = rr.items
-          .map(
-            (sl) =>
-              `<div class="st-muted">• ${escapeHtml(sl.slotLabel)}: <strong style="color:#eee2cc;">${escapeHtml(sl.item.name)}</strong> (${fmtGold(sl.item.price * (sl.mult || 1))} · ${escapeHtml(sl.summary)})</div>`
-          )
+          .map((sl) => {
+            const cTag = sl.item.culture ? ` [${cultName(sl.item.culture)}]` : "";
+            return `<div class="st-muted">• ${escapeHtml(sl.slotLabel)}: <strong style="color:#eee2cc;">${escapeHtml(sl.item.name)}${escapeHtml(cTag)}</strong> (${fmtGold(sl.item.price * (sl.mult || 1))} · ${escapeHtml(sl.summary)})</div>`;
+          })
           .join("");
         return `
           <div style="margin-top:6px;">
-            <div><strong>${escapeHtml(rr.roleTitle)} ×${rr.count}</strong> — <span class="st-good-name">${fmtGold(rr.kitUnitCost)} за бойца</span></div>
+            <div><strong>${escapeHtml(roleLabel)} ×${rr.count}</strong> — <span class="st-good-name">${escapeHtml(tr("perFighterCost", fmtGold(rr.kitUnitCost)))}</span></div>
             ${lines}
           </div>
         `;
       })
       .join("");
 
+    const importHtml = state.importBoxOpen
+      ? `
+        <div class="st-import-box">
+          <input id="st-import-input" type="text" placeholder="${escapeHtml(tr("importPromptPlaceholder"))}" />
+          <button id="st-import-apply" class="st-btn st-btn-xs st-btn-primary">${escapeHtml(tr("importApplyBtn"))}</button>
+        </div>
+      `
+      : "";
+
     return `
       ${scaleBanner}
+      ${cultWarn}
       ${warnHtml}
       <div class="st-card ${!opt.overBudget ? "st-card-current" : "st-card-hostile"}">
         <div class="st-row">
-          <div class="st-route-title">План закупки на ${opt.totalFighters} бойцов</div>
+          <div class="st-route-title">${escapeHtml(tr("planTitle", opt.totalFighters))}</div>
           <div class="${opt.overBudget ? "st-loss" : "st-profit-big"}">${fmtGold(opt.totalSpend)}</div>
         </div>
         <div class="st-muted">
-          После покупки останется: <strong>${fmtGold(opt.remainingGold)}</strong>
-          ${opt.supportBuyCost > 0 ? ` · Вкл. саппорт: ${fmtGold(opt.supportBuyCost)}` : ""}
-          ${opt.recruitCount > 0 ? ` · Вкл. найм +${opt.recruitCount} солд. (${fmtGold(opt.recruitCost)})` : ""}
-          ${opt.dailyUpkeepGold > 0 ? ` · Содержание: ${opt.dailyUpkeepGold}g/день` : ""}
+          ${tr("planLeftover", fmtGold(opt.remainingGold))}
+          ${opt.supportBuyCost > 0 ? escapeHtml(tr("planInclSupport", fmtGold(opt.supportBuyCost))) : ""}
+          ${opt.recruitCount > 0 ? escapeHtml(tr("planInclHire", opt.recruitCount, fmtGold(opt.recruitCost))) : ""}
+          ${opt.dailyUpkeepGold > 0 ? escapeHtml(tr("planUpkeep", opt.dailyUpkeepGold)) : ""}
         </div>
 
         <button id="st-save-preset-buy" class="st-btn st-btn-primary st-btn-lg">
-          🛒 Шаг 1: Отправить список покупок в магазин игры (${toBuyLines.length} поз.)
+          ${escapeHtml(tr("step1SaveBtn", toBuyLines.length))}
         </button>
 
         <div class="st-steps-box">
-          <strong>Как купить это в игре за 10 секунд:</strong><br/>
-          <strong>Шаг 2.</strong> Находясь в городе, откройте меню <strong>Equipment Market</strong> (Снаряжение).<br/>
-          <strong>Шаг 3.</strong> В поле пресетов выберите <strong>«${escapeHtml(state.presetCustomName)}»</strong> → нажмите <strong>Load preset</strong> (корзина заполнится сама) → нажмите <strong>Buy</strong>!
+          ${tr("stepsHowTo", escapeHtml(state.presetCustomName))}
         </div>
+
+        <div class="st-row" style="margin-top:2px;">
+          <span class="st-section-label">${escapeHtml(tr("whatToBuyLabel", toBuyLines.length))}</span>
+          <div style="display:flex;gap:4px;">
+            <button id="st-discord-share" class="st-btn st-btn-xs">${escapeHtml(tr("discordShareBtn"))}</button>
+            <button id="st-toggle-import" class="st-btn st-btn-xs">${escapeHtml(tr("importCodeBtn"))}</button>
+            ${shopRows ? `<button id="st-copy-shop" class="st-btn st-btn-xs">${escapeHtml(tr("copyTextBtn"))}</button>` : ""}
+          </div>
+        </div>
+        ${importHtml}
 
         ${
           shopRows
-            ? `
-          <div class="st-row" style="margin-top:2px;">
-            <span class="st-section-label">Что именно докупаем (${toBuyLines.length} предм.)</span>
-            <button id="st-copy-shop" class="st-btn st-btn-xs">📋 Скопировать текст</button>
-          </div>
-          <table class="st-mini-table"><tbody>${shopRows}</tbody></table>
-        `
-            : `<div class="st-profit">Все нужные вещи уже есть у вас на складе — докупать ничего не требуется!</div>`
+            ? `<table class="st-mini-table"><tbody>${shopRows}</tbody></table>`
+            : `<div class="st-profit">${escapeHtml(tr("nothingToBuy"))}</div>`
         }
 
         <details class="st-more" style="margin-top:4px;">
-          <summary>Посмотреть полный комплект по каждому классу</summary>
+          <summary>${escapeHtml(tr("viewFullKitSummary"))}</summary>
           <div class="st-more-body">
             ${roleBreakdownHtml}
             <div class="st-row" style="margin-top:8px;gap:6px;">
-              <input id="st-preset-name" type="text" maxlength="48" value="${escapeHtml(state.presetCustomName)}" style="flex:1;padding:4px 7px;border-radius:5px;border:1px solid rgba(214,169,93,0.35);background:#150f0a;color:#f4e6c9;font-size:11px;" placeholder="Своё имя пресета" />
-              <button id="st-save-preset-full" class="st-btn st-btn-xs" title="Сохранить полный билд без вычета вещей на складе">Сохранить весь билд (без вычета склада)</button>
+              <input id="st-preset-name" type="text" maxlength="48" value="${escapeHtml(state.presetCustomName)}" style="flex:1;padding:4px 7px;border-radius:5px;border:1px solid rgba(214,169,93,0.35);background:#150f0a;color:#f4e6c9;font-size:11px;" />
+              <button id="st-save-preset-full" class="st-btn st-btn-xs">${escapeHtml(tr("saveFullNoDeduct"))}</button>
             </div>
           </div>
         </details>
@@ -1317,11 +1696,11 @@
     const qp = plan.quickPreset || "myParty";
 
     const quickChoices = [
-      { id: "myParty", label: `👥 Мой отряд (${curSoldiers} чел.)` },
-      { id: "solo", label: "🧍 Только 1 боец" },
-      { id: "line20", label: "🛡 Пехота + Луки (20)" },
-      { id: "antiPlate20", label: "🔨 Против лат (20)" },
-      { id: "cav10", label: "🐎 Конница (10)" }
+      { id: "myParty", label: tr("quickMyParty", curSoldiers) },
+      { id: "solo", label: tr("quickSolo") },
+      { id: "line20", label: tr("quickLine20") },
+      { id: "antiPlate20", label: tr("quickAntiPlate20") },
+      { id: "cav10", label: tr("quickCav10") }
     ];
 
     const chips = quickChoices
@@ -1333,23 +1712,24 @@
 
     return `
       <div class="st-card">
-        <div class="st-section-label">1. Кого одеваем?</div>
+        <div class="st-section-label">${escapeHtml(tr("quickStep1"))}</div>
         <div class="st-badges">${chips}</div>
         <div class="st-grid-2" style="margin-top:4px;">
           <div class="st-field">
-            <label for="st-army-focus">2. Какое снаряжение брать?</label>
+            <label for="st-army-focus">${escapeHtml(tr("quickStep2"))}</label>
             <select id="st-army-focus">
-              <option value="balanced" ${plan.combatFocus === "balanced" ? "selected" : ""}>Лучший баланс цены и защиты</option>
-              <option value="antiArmor" ${plan.combatFocus === "antiArmor" ? "selected" : ""}>Против брони (булавы / пики)</option>
-              <option value="budgetMass" ${plan.combatFocus === "budgetMass" ? "selected" : ""}>Подешевле (эконом-ополчение)</option>
-              <option value="elite" ${plan.combatFocus === "elite" ? "selected" : ""}>Максимум защиты и урона</option>
+              <option value="balanced" ${plan.combatFocus === "balanced" ? "selected" : ""}>${escapeHtml(tr("focusBalanced"))}</option>
+              <option value="antiArmor" ${plan.combatFocus === "antiArmor" ? "selected" : ""}>${escapeHtml(tr("focusAntiArmor"))}</option>
+              <option value="budgetMass" ${plan.combatFocus === "budgetMass" ? "selected" : ""}>${escapeHtml(tr("focusBudgetMass"))}</option>
+              <option value="elite" ${plan.combatFocus === "elite" ? "selected" : ""}>${escapeHtml(tr("focusElite"))}</option>
             </select>
           </div>
           <div class="st-field">
-            <label for="st-army-budget">Лимит денег (пусто = ${fmtGold(getLiveGold())})</label>
-            <input id="st-army-budget" type="number" min="0" step="50" placeholder="Все мои ${Math.round(getLiveGold())}g" value="${escapeHtml(plan.budget)}" />
+            <label for="st-army-budget">${escapeHtml(tr("budgetLimitLabel", fmtGold(getLiveGold())))}</label>
+            <input id="st-army-budget" type="number" min="0" step="50" placeholder="${escapeHtml(tr("budgetAllMy", Math.round(getLiveGold())))}" value="${escapeHtml(plan.budget)}" />
           </div>
         </div>
+        ${renderCultureChipBar()}
       </div>
       ${renderArmyPurchaseResultBox(state.computed.armyOptimization)}
     `;
@@ -1358,6 +1738,27 @@
   function renderSingleItemFinderMode() {
     const cf = state.armyPlan.catalogFilter;
     const list = state.computed.catalogRanking;
+    const availCultures = state.data.availableCultures || [];
+    const curVig = cf.vigorFilter || "all";
+    const curCult = cf.culture || "all";
+
+    const cultOptions = [
+      `<option value="all" ${curCult === "all" ? "selected" : ""}>${escapeHtml(tr("cultureAllChip"))}</option>`,
+      ...availCultures.map(
+        (c) =>
+          `<option value="${escapeHtml(c.key)}" ${curCult === c.key ? "selected" : ""}>${escapeHtml(cultName(c.key))} (${c.count})</option>`
+      )
+    ].join("");
+
+    const vigOptions = [
+      `<option value="all" ${curVig === "all" ? "selected" : ""}>${escapeHtml(tr("vigAll"))}</option>`,
+      ...[1, 2, 3, 4, 5].map(
+        (v) => `<option value="lte${v}" ${curVig === `lte${v}` ? "selected" : ""}>Vig ≤ ${v}</option>`
+      ),
+      ...[1, 2, 3, 4, 5, 6].map(
+        (v) => `<option value="eq${v}" ${curVig === `eq${v}` ? "selected" : ""}>Vig = ${v}</option>`
+      )
+    ].join("");
 
     const cards = list.length
       ? list
@@ -1371,70 +1772,83 @@
             <div class="st-action-line">${escapeHtml(r.summary)}</div>
             <div class="st-row">
               <div class="st-badges">
-                ${r.isPareto ? `<span class="st-badge st-badge-demand">🏆 Лучший за эту цену</span>` : ""}
-                <span class="st-badge">Выгода за 1g: ${r.valuePerGold.toFixed(1)}</span>
-                ${r.item.ownedQty > 0 ? `<span class="st-badge st-badge-here">На складе: ${r.item.ownedQty}</span>` : ""}
+                ${r.isPareto ? `<span class="st-badge st-badge-demand">${escapeHtml(tr("bestForPriceBadge"))}</span>` : ""}
+                ${r.item.culture ? `<span class="st-badge st-badge-culture">🏛 ${escapeHtml(cultName(r.item.culture))}</span>` : ""}
+                ${r.item.vigor != null ? `<span class="st-badge">Vig ${r.item.vigor}</span>` : ""}
+                <span class="st-badge">${escapeHtml(tr("valPerGoldBadge", r.valuePerGold.toFixed(1)))}</span>
+                ${r.item.ownedQty > 0 ? `<span class="st-badge st-badge-here">${escapeHtml(tr("inStockOwnedBadge", r.item.ownedQty))}</span>` : ""}
               </div>
               <button class="st-btn st-btn-xs st-btn-primary" data-add-item-key="${escapeHtml(r.item.itemKey)}" data-add-item-name="${escapeHtml(r.item.name)}">
-                + В пресет ×${Math.max(1, Number(cf.addQty) || 1)}
+                ${escapeHtml(tr("addPresetBtn", Math.max(1, Number(cf.addQty) || 1)))}
               </button>
             </div>
           </div>
         `
           )
           .join("")
-      : `<div class="st-empty">Под эту цену и фильтр ничего не найдено — попробуйте увеличить лимит золота.</div>`;
+      : `<div class="st-empty">${escapeHtml(tr("emptyCatalog"))}</div>`;
 
     return `
       <div class="st-card">
         <div class="st-grid-2">
           <div class="st-field">
-            <label for="st-cat-slot">Что ищем?</label>
+            <label for="st-cat-slot">${escapeHtml(tr("catWhat"))}</label>
             <select id="st-cat-slot">
-              <option value="one_handed" ${cf.category === "one_handed" ? "selected" : ""}>Одноручное оружие (мечи/булавы)</option>
-              <option value="two_handed" ${cf.category === "two_handed" ? "selected" : ""}>Двуручное оружие</option>
-              <option value="polearm" ${cf.category === "polearm" ? "selected" : ""}>Копья, пики и алебарды</option>
-              <option value="bow" ${cf.category === "bow" ? "selected" : ""}>Луки</option>
-              <option value="arrows" ${cf.category === "arrows" ? "selected" : ""}>Стрелы (урон колчана / кол-во)</option>
-              <option value="crossbow" ${cf.category === "crossbow" ? "selected" : ""}>Арбалеты</option>
-              <option value="bolts" ${cf.category === "bolts" ? "selected" : ""}>Болты (урон колчана / кол-во)</option>
-              <option value="thrown" ${cf.category === "thrown" ? "selected" : ""}>Метательное</option>
-              <option value="shield" ${cf.category === "shield" ? "selected" : ""}>Щиты</option>
-              <option value="head" ${cf.category === "head" ? "selected" : ""}>Шлемы</option>
-              <option value="body" ${cf.category === "body" ? "selected" : ""}>Броня на тело</option>
-              <option value="armor_other" ${cf.category === "armor_other" ? "selected" : ""}>Перчатки, сапоги, наплечники</option>
-              <option value="mounts" ${cf.category === "mounts" ? "selected" : ""}>Боевые кони и верблюды</option>
-              <option value="horse_armour" ${cf.category === "horse_armour" ? "selected" : ""}>Сёдла и конская броня</option>
-              <option value="support_all" ${cf.category === "support_all" ? "selected" : ""}>Саппорт (палатки/телеги/ослы)</option>
+              <option value="one_handed" ${cf.category === "one_handed" ? "selected" : ""}>${escapeHtml(tr("slot1h"))}</option>
+              <option value="two_handed" ${cf.category === "two_handed" ? "selected" : ""}>${escapeHtml(tr("slot2h"))}</option>
+              <option value="polearm" ${cf.category === "polearm" ? "selected" : ""}>${escapeHtml(tr("slotPole"))}</option>
+              <option value="bow" ${cf.category === "bow" ? "selected" : ""}>${escapeHtml(tr("slotBow"))}</option>
+              <option value="arrows" ${cf.category === "arrows" ? "selected" : ""}>${escapeHtml(tr("slotArrows"))}</option>
+              <option value="crossbow" ${cf.category === "crossbow" ? "selected" : ""}>${escapeHtml(tr("slotXbow"))}</option>
+              <option value="bolts" ${cf.category === "bolts" ? "selected" : ""}>${escapeHtml(tr("slotBolts"))}</option>
+              <option value="thrown" ${cf.category === "thrown" ? "selected" : ""}>${escapeHtml(tr("slotThrown"))}</option>
+              <option value="shield" ${cf.category === "shield" ? "selected" : ""}>${escapeHtml(tr("slotShield"))}</option>
+              <option value="head" ${cf.category === "head" ? "selected" : ""}>${escapeHtml(tr("slotHead"))}</option>
+              <option value="body" ${cf.category === "body" ? "selected" : ""}>${escapeHtml(tr("slotBody"))}</option>
+              <option value="armor_other" ${cf.category === "armor_other" ? "selected" : ""}>${escapeHtml(tr("slotArmorOther"))}</option>
+              <option value="mounts" ${cf.category === "mounts" ? "selected" : ""}>${escapeHtml(tr("slotMounts"))}</option>
+              <option value="horse_armour" ${cf.category === "horse_armour" ? "selected" : ""}>${escapeHtml(tr("slotHarness"))}</option>
+              <option value="support_all" ${cf.category === "support_all" ? "selected" : ""}>${escapeHtml(tr("slotSupport"))}</option>
             </select>
           </div>
           <div class="st-field">
-            <label for="st-cat-price">Не дороже (золото за 1 шт.)</label>
-            <input id="st-cat-price" type="number" min="1" max="1000" step="2" value="${Number(cf.maxPrice) || 40}" />
+            <label for="st-cat-price">${escapeHtml(tr("catMaxPrice"))}</label>
+            <input id="st-cat-price" type="number" min="1" max="1000" step="2" value="${Number(cf.maxPrice) || 60}" />
           </div>
         </div>
         <div class="st-grid-2">
           <div class="st-field">
-            <label for="st-cat-sort">Как ранжировать?</label>
+            <label for="st-cat-culture">${escapeHtml(tr("catCulture"))}</label>
+            <select id="st-cat-culture">${cultOptions}</select>
+          </div>
+          <div class="st-field">
+            <label for="st-cat-vig">${escapeHtml(tr("catVig"))}</label>
+            <select id="st-cat-vig">${vigOptions}</select>
+          </div>
+        </div>
+        <div class="st-grid-2">
+          <div class="st-field">
+            <label for="st-cat-sort">${escapeHtml(tr("catSort"))}</label>
             <select id="st-cat-sort">
-              <option value="pareto" ${cf.sortBy === "pareto" ? "selected" : ""}>🏆 Лучшее соотношение статов и цены</option>
-              <option value="rawPower" ${cf.sortBy === "rawPower" ? "selected" : ""}>💥 Самый большой ДПС / Защита</option>
-              <option value="valuePerGold" ${cf.sortBy === "valuePerGold" ? "selected" : ""}>💰 Максимум пользы за каждую монету</option>
-              <option value="cheapest" ${cf.sortBy === "cheapest" ? "selected" : ""}>Самые дешёвые</option>
+              <option value="pareto" ${cf.sortBy === "pareto" ? "selected" : ""}>${escapeHtml(tr("sortPareto"))}</option>
+              <option value="rawPower" ${cf.sortBy === "rawPower" ? "selected" : ""}>${escapeHtml(tr("sortPower"))}</option>
+              <option value="valuePerGold" ${cf.sortBy === "valuePerGold" ? "selected" : ""}>${escapeHtml(tr("sortValue"))}</option>
+              <option value="cheapest" ${cf.sortBy === "cheapest" ? "selected" : ""}>${escapeHtml(tr("sortCheapest"))}</option>
+              <option value="culture" ${cf.sortBy === "culture" ? "selected" : ""}>${escapeHtml(tr("sortCulture"))}</option>
             </select>
           </div>
           <div class="st-field">
-            <label for="st-cat-dmg">Тип урона (для оружия)</label>
+            <label for="st-cat-dmg">${escapeHtml(tr("catDmg"))}</label>
             <select id="st-cat-dmg">
-              <option value="all" ${cf.damageType === "all" ? "selected" : ""}>Любой</option>
-              <option value="blunt" ${cf.damageType === "blunt" ? "selected" : ""}>Дробящий (против лат)</option>
-              <option value="pierce" ${cf.damageType === "pierce" ? "selected" : ""}>Колющий</option>
-              <option value="cut" ${cf.damageType === "cut" ? "selected" : ""}>Рубящий</option>
+              <option value="all" ${cf.damageType === "all" ? "selected" : ""}>${escapeHtml(tr("dmgAll"))}</option>
+              <option value="blunt" ${cf.damageType === "blunt" ? "selected" : ""}>${escapeHtml(tr("dmgBlunt"))}</option>
+              <option value="pierce" ${cf.damageType === "pierce" ? "selected" : ""}>${escapeHtml(tr("dmgPierce"))}</option>
+              <option value="cut" ${cf.damageType === "cut" ? "selected" : ""}>${escapeHtml(tr("dmgCut"))}</option>
             </select>
           </div>
         </div>
         <div class="st-row">
-          <span class="st-muted">По сколько штук добавлять кнопкой «+ В пресет»:</span>
+          <span class="st-muted">${escapeHtml(tr("catAddQty"))}</span>
           <input id="st-cat-qty" type="number" min="1" max="200" value="${Number(cf.addQty) || 5}" style="width:62px;padding:4px 6px;border-radius:6px;border:1px solid rgba(214,169,93,0.35);background:#150f0a;color:#f4e6c9;text-align:center;" />
         </div>
       </div>
@@ -1450,14 +1864,15 @@
     const roleRows = Object.entries(ARMY.ROLE_DEFS)
       .map(([roleId, def]) => {
         const cfg = plan.roles[roleId] || { count: 0, maxVigor: 4 };
+        const roleLabel = tr(`role_${roleId}`) !== `role_${roleId}` ? tr(`role_${roleId}`) : def.title;
         const vigOpts = [1, 2, 3, 4, 5, 6]
           .map((v) => `<option value="${v}" ${Number(cfg.maxVigor) === v ? "selected" : ""}>Vig ≤ ${v}</option>`)
           .join("");
         return `
           <div class="st-role-row">
-            <span>${escapeHtml(def.title)}</span>
+            <span>${escapeHtml(roleLabel)}</span>
             <input type="number" min="0" max="500" step="1" data-role-count="${escapeHtml(roleId)}" value="${Number(cfg.count) || 0}" />
-            <select data-role-vigor="${escapeHtml(roleId)}" title="Лимит тяжести брони Vigor (−10% скорости бега за каждое недостающее очко у бойца)">
+            <select data-role-vigor="${escapeHtml(roleId)}">
               ${vigOpts}
             </select>
           </div>
@@ -1467,11 +1882,12 @@
 
     const supportRows = ARMY.SUPPORT_SPECS.map((sp) => {
       const catItem = state.data.catalog.find((i) => i.purchasable && sp.match(i));
+      const labelName = catItem ? catItem.name : sp.label;
       const priceStr = catItem ? fmtGold(catItem.price) : "—";
       const val = Math.max(0, Number(sup[sp.key]) || 0);
       return `
         <div class="st-support-row" title="${escapeHtml(sp.hint)}">
-          <span>${escapeHtml(sp.label)} <span class="st-muted">(${priceStr})</span></span>
+          <span>${escapeHtml(labelName)} <span class="st-muted">(${priceStr})</span></span>
           <input type="number" min="0" max="50" step="1" data-support-key="${escapeHtml(sp.key)}" value="${val}" />
         </div>
       `;
@@ -1481,74 +1897,76 @@
       <div class="st-card">
         <div class="st-grid-2">
           <div class="st-field">
-            <label for="st-army-budget">Бюджет закупки (g)</label>
+            <label for="st-army-budget">${escapeHtml(tr("budgetLimitLabel", fmtGold(getLiveGold())))}</label>
             <input id="st-army-budget" type="number" min="0" step="50" placeholder="${Math.round(getLiveGold()) || 500}" value="${escapeHtml(plan.budget)}" />
           </div>
           <div class="st-field">
-            <label for="st-army-focus">Стиль боя</label>
+            <label for="st-army-focus">${escapeHtml(tr("quickStep2"))}</label>
             <select id="st-army-focus">
-              <option value="balanced" ${plan.combatFocus === "balanced" ? "selected" : ""}>Баланс (ДПС + Броня)</option>
-              <option value="antiArmor" ${plan.combatFocus === "antiArmor" ? "selected" : ""}>Анти-броня (Blunt/Pierce)</option>
-              <option value="budgetMass" ${plan.combatFocus === "budgetMass" ? "selected" : ""}>Дешёвое ополчение</option>
-              <option value="elite" ${plan.combatFocus === "elite" ? "selected" : ""}>Элита / Макс. статы</option>
+              <option value="balanced" ${plan.combatFocus === "balanced" ? "selected" : ""}>${escapeHtml(tr("focusBalanced"))}</option>
+              <option value="antiArmor" ${plan.combatFocus === "antiArmor" ? "selected" : ""}>${escapeHtml(tr("focusAntiArmor"))}</option>
+              <option value="budgetMass" ${plan.combatFocus === "budgetMass" ? "selected" : ""}>${escapeHtml(tr("focusBudgetMass"))}</option>
+              <option value="elite" ${plan.combatFocus === "elite" ? "selected" : ""}>${escapeHtml(tr("focusElite"))}</option>
             </select>
           </div>
         </div>
 
+        ${renderCultureChipBar()}
+
         <div class="st-row" style="font-size:10.5px;color:#9c8a70;margin-top:2px;">
-          <span>Точный состав по классам</span>
-          <span>Людей / Тяжесть</span>
+          <span>${escapeHtml(tr("proRolesHeader"))}</span>
+          <span>${escapeHtml(tr("proCountVigHeader"))}</span>
         </div>
         <div class="st-role-grid">${roleRows}</div>
 
         <label class="st-checkbox">
           <input id="st-army-owned" type="checkbox" ${plan.useOwnedGear ? "checked" : ""} />
-          <span>Учитывать вещи, которые уже лежат на складе</span>
+          <span>${escapeHtml(tr("chkOwned"))}</span>
         </label>
         <label class="st-checkbox">
           <input id="st-army-autoscale" type="checkbox" ${plan.autoScaleToBudget ? "checked" : ""} />
-          <span>Автоматически уменьшать число бойцов, если денег не хватает</span>
+          <span>${escapeHtml(tr("chkAutoscale"))}</span>
         </label>
         <label class="st-checkbox">
           <input id="st-army-recruits" type="checkbox" ${plan.includeRecruits ? "checked" : ""} />
-          <span>Включить в стоимость найм недостающих солдат (${state.data.soldierPrices?.buy_unit_price ?? 30}g)</span>
+          <span>${escapeHtml(tr("chkRecruits", state.data.soldierPrices?.buy_unit_price ?? 30))}</span>
         </label>
         <label class="st-checkbox">
           <input id="st-army-dblammo" type="checkbox" ${plan.doubleAmmo ? "checked" : ""} />
-          <span>Давать стрелкам по 2 колчана стрел / болтов</span>
+          <span>${escapeHtml(tr("chkDoubleAmmo"))}</span>
         </label>
         <label class="st-checkbox">
           <input id="st-army-thrown" type="checkbox" ${plan.infantryThrown ? "checked" : ""} />
-          <span>Давать пехоте метательное оружие</span>
+          <span>${escapeHtml(tr("chkThrown"))}</span>
         </label>
 
         <details class="st-details" id="st-adv-details" ${state.advancedOpen ? "open" : ""}>
-          <summary>⛺ Саппорт-предметы и ручные ползунки ДПС / Точности</summary>
+          <summary>${escapeHtml(tr("advSummary"))}</summary>
           <div class="st-details-body">
-            <div class="st-section-label">Саппорт, осадное и вьючные ослы (шт.)</div>
+            <div class="st-section-label">${escapeHtml(tr("supportSection"))}</div>
             ${supportRows}
 
             <div class="st-row" style="margin-top:4px;">
-              <span class="st-section-label">Приоритеты характеристик</span>
-              <button type="button" class="st-btn st-btn-xs" id="st-reset-weights">Сбросить 100%</button>
+              <span class="st-section-label">${escapeHtml(tr("weightsSection"))}</span>
+              <button type="button" class="st-btn st-btn-xs" id="st-reset-weights">${escapeHtml(tr("reset100"))}</button>
             </div>
             <div class="st-slider-row">
-              <span>ДПС и разовый урон</span>
+              <span>${escapeHtml(tr("wDps"))}</span>
               <input type="range" min="50" max="200" step="10" data-weight-key="dps" value="${Number(w.dps) || 100}" />
               <strong class="st-good-name" data-weight-val="dps">${Number(w.dps) || 100}%</strong>
             </div>
             <div class="st-slider-row">
-              <span>Скорость и длина</span>
+              <span>${escapeHtml(tr("wSpeed"))}</span>
               <input type="range" min="50" max="200" step="10" data-weight-key="speedReach" value="${Number(w.speedReach) || 100}" />
               <strong class="st-good-name" data-weight-val="speedReach">${Number(w.speedReach) || 100}%</strong>
             </div>
             <div class="st-slider-row">
-              <span>Точность и размер колчана</span>
+              <span>${escapeHtml(tr("wAcc"))}</span>
               <input type="range" min="50" max="200" step="10" data-weight-key="accuracyAmmo" value="${Number(w.accuracyAmmo) || 100}" />
               <strong class="st-good-name" data-weight-val="accuracyAmmo">${Number(w.accuracyAmmo) || 100}%</strong>
             </div>
             <div class="st-slider-row">
-              <span>Броня и живучесть</span>
+              <span>${escapeHtml(tr("wArmor"))}</span>
               <input type="range" min="50" max="200" step="10" data-weight-key="armor" value="${Number(w.armor) || 100}" />
               <strong class="st-good-name" data-weight-val="armor">${Number(w.armor) || 100}%</strong>
             </div>
@@ -1560,19 +1978,21 @@
   }
 
   function renderArmyTab() {
+    const clanCard = renderClanForcesCard();
     if (!state.data.catalog.length) {
       return (
+        clanCard +
         renderArmyStatusCard() +
-        `<div class="st-empty">Войдите в аккаунт на сайте и нажмите «Обновить», чтобы загрузить магазин снаряжения.</div>`
+        `<div class="st-empty">${escapeHtml(tr("armyLoginHint"))}</div>`
       );
     }
 
     const sub = state.armyPlan.subMode || "quick";
     const pills = `
       <div class="st-pills">
-        <button class="st-pill ${sub === "quick" ? "st-active" : ""}" data-army-sub="quick">⚡ Быстро одеть</button>
-        <button class="st-pill ${sub === "catalog" ? "st-active" : ""}" data-army-sub="catalog">🔍 Лучшая вещь</button>
-        <button class="st-pill ${sub === "pro" ? "st-active" : ""}" data-army-sub="pro">🛠 Свой состав</button>
+        <button class="st-pill ${sub === "quick" ? "st-active" : ""}" data-army-sub="quick">${escapeHtml(tr("armySubQuick"))}</button>
+        <button class="st-pill ${sub === "catalog" ? "st-active" : ""}" data-army-sub="catalog">${escapeHtml(tr("armySubCatalog"))}</button>
+        <button class="st-pill ${sub === "pro" ? "st-active" : ""}" data-army-sub="pro">${escapeHtml(tr("armySubPro"))}</button>
       </div>
     `;
 
@@ -1581,54 +2001,102 @@
     else if (sub === "pro") body = renderProCustomArmyMode();
     else body = renderQuickArmyMode();
 
-    return renderArmyStatusCard() + pills + body;
+    return clanCard + renderArmyStatusCard() + pills + body;
   }
 
   // =========================================================================
-  // TAB 3: ⚙ НАСТРОЙКИ
+  // TAB 3: ⚙ OPTIONS (Language, Trade, Alerts, Future Auto-Walk, Support Havi)
   // =========================================================================
 
   function renderSettingsTab() {
     const s = state.settings;
+    const langOptions = [
+      `<option value="auto" ${s.language === "auto" ? "selected" : ""}>${escapeHtml(tr("optLangAuto"))}</option>`,
+      ...I18N.SUPPORTED.map(
+        (code) =>
+          `<option value="${code}" ${s.language === code ? "selected" : ""}>${escapeHtml(I18N.LANG_NAMES[code])}</option>`
+      )
+    ].join("");
+
     return `
       <div class="st-card">
-        <div class="st-section-label">Настройки расчёта торговли</div>
         <div class="st-field">
-          <label for="st-sort">Как сортировать торговые маршруты?</label>
+          <label for="st-lang-select">${escapeHtml(tr("optLangLabel"))}</label>
+          <select id="st-lang-select">${langOptions}</select>
+        </div>
+      </div>
+
+      <div class="st-card">
+        <div class="st-section-label">${escapeHtml(tr("optTradeSection"))}</div>
+        <div class="st-field">
+          <label for="st-sort">${escapeHtml(tr("optSortLabel"))}</label>
           <select id="st-sort">
-            <option value="goldPerHour" ${s.sortBy === "goldPerHour" ? "selected" : ""}>Больше золота в час (самые быстрые деньги)</option>
-            <option value="totalProfit" ${s.sortBy === "totalProfit" ? "selected" : ""}>Больше чистой прибыли за 1 поход</option>
-            <option value="roiPct" ${s.sortBy === "roiPct" ? "selected" : ""}>Максимальный % наценки (ROI %)</option>
+            <option value="goldPerHour" ${s.sortBy === "goldPerHour" ? "selected" : ""}>${escapeHtml(tr("optSortGph"))}</option>
+            <option value="totalProfit" ${s.sortBy === "totalProfit" ? "selected" : ""}>${escapeHtml(tr("optSortProfit"))}</option>
+            <option value="roiPct" ${s.sortBy === "roiPct" ? "selected" : ""}>${escapeHtml(tr("optSortRoi"))}</option>
           </select>
         </div>
         <div class="st-field">
-          <label for="st-budget">Проверить торговлю с другим бюджетом (пусто = ваши ${fmtGold(getLiveGold())})</label>
+          <label for="st-budget">${escapeHtml(tr("optSimBudget", fmtGold(getLiveGold())))}</label>
           <input id="st-budget" type="number" min="0" step="50" placeholder="${Math.round(getLiveGold()) || 500}" value="${escapeHtml(s.overrideBudget)}" />
         </div>
         <div class="st-field">
-          <label for="st-min-demand">Не предлагать города, где спрос ниже (%)</label>
+          <label for="st-min-demand">${escapeHtml(tr("optMinDemand"))}</label>
           <input id="st-min-demand" type="number" min="0" max="100" step="5" value="${Math.round(Number(s.minDemandRatio) * 100)}" />
         </div>
         <label class="st-checkbox">
           <input id="st-approach" type="checkbox" ${s.includeApproachTime ? "checked" : ""} />
-          <span>Учитывать время пути от меня до города закупки</span>
+          <span>${escapeHtml(tr("optApproach"))}</span>
         </label>
         <label class="st-checkbox">
           <input id="st-use-speed" type="checkbox" ${s.useOwnSpeed ? "checked" : ""} />
-          <span>Учитывать замедление отряда от веса груза</span>
+          <span>${escapeHtml(tr("optSpeed"))}</span>
         </label>
         <label class="st-checkbox">
           <input id="st-hide-sieged" type="checkbox" ${s.hideSieged ? "checked" : ""} />
-          <span>Не предлагать города под осадой</span>
+          <span>${escapeHtml(tr("optHideSieged"))}</span>
         </label>
         <label class="st-checkbox">
           <input id="st-hide-hostile" type="checkbox" ${s.hideHostile ? "checked" : ""} />
-          <span>Не предлагать города враждебных кланов</span>
+          <span>${escapeHtml(tr("optHideHostile"))}</span>
         </label>
       </div>
+
       <div class="st-card">
-        <div class="st-muted">
-          <strong>Безопасность аккаунта:</strong> StratTrader v${escapeHtml(CFG.VERSION)} работает строго в режиме чтения — сам ничего не покупает и не отправляет ботов на карту (нулевой риск бана). Быстрое открытие/закрытие окна: клавиши <strong>Alt + T</strong>.
+        <div class="st-section-label">${escapeHtml(tr("optAlertsSection"))}</div>
+        <label class="st-checkbox">
+          <input id="st-show-autopilot" type="checkbox" ${s.showAutopilot ? "checked" : ""} />
+          <span>${escapeHtml(tr("optShowAutopilot"))}</span>
+        </label>
+        <label class="st-checkbox">
+          <input id="st-alerts-enabled" type="checkbox" ${s.alertsEnabled ? "checked" : ""} />
+          <span>${escapeHtml(tr("optAlertsToggle"))}</span>
+        </label>
+        <label class="st-checkbox">
+          <input id="st-sound-enabled" type="checkbox" ${s.soundEnabled ? "checked" : ""} />
+          <span>${escapeHtml(tr("optSoundToggle"))}</span>
+        </label>
+      </div>
+
+      <div class="st-card">
+        <div class="st-section-label">${escapeHtml(tr("futureAutoTitle"))}</div>
+        <div class="st-muted">${escapeHtml(tr("futureAutoDesc"))}</div>
+        <label class="st-checkbox" style="opacity:0.65;cursor:not-allowed;">
+          <input type="checkbox" disabled />
+          <span>${escapeHtml(tr("futureAutoChk"))}</span>
+        </label>
+      </div>
+
+      <div class="st-card">
+        <div class="st-row">
+          <span class="st-muted">${escapeHtml(tr("supportTitle"))}</span>
+          <div style="display:flex;gap:6px;">
+            <a class="st-btn st-btn-xs" href="${escapeHtml(CFG.DONATE_LINKS.kofi)}" target="_blank" rel="noopener noreferrer">${escapeHtml(tr("supportKofi"))}</a>
+            <a class="st-btn st-btn-xs" href="${escapeHtml(CFG.DONATE_LINKS.monobank)}" target="_blank" rel="noopener noreferrer">${escapeHtml(tr("supportMono"))}</a>
+          </div>
+        </div>
+        <div class="st-muted" style="margin-top:2px;">
+          ${tr("safetyNote", escapeHtml(CFG.VERSION))}
         </div>
       </div>
     `;
@@ -1647,10 +2115,10 @@
       (state.notice ? `<div class="st-info">${escapeHtml(state.notice)}</div>` : "");
 
     if (state.loading && !state.data.overview) {
-      return banners + `<div class="st-empty">Загружаем цены городов, дороги и магазин снаряжения…</div>`;
+      return banners + `<div class="st-empty">${escapeHtml(tr("loadingInitial"))}</div>`;
     }
     if (!state.data.overview) {
-      return banners + `<div class="st-empty">Нажмите «Обновить», чтобы загрузить данные игры.</div>`;
+      return banners + `<div class="st-empty">${escapeHtml(tr("clickRefresh"))}</div>`;
     }
     return banners + renderActiveTabContent();
   }
@@ -1663,6 +2131,7 @@
     const prevBody = drawer.querySelector(".st-body");
     const prevScroll = prevBody ? prevBody.scrollTop : 0;
 
+    const activeLang = getLang();
     const liveGold = getLiveGold();
     const budget = getEffectiveBudget();
     const locLabel = getLocationLabel();
@@ -1673,46 +2142,71 @@
       ? state.lastUpdated.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
       : "—";
 
+    const miniLangOpts = [
+      `<option value="auto" ${state.settings.language === "auto" ? "selected" : ""}>🌐 ${activeLang.toUpperCase()}</option>`,
+      ...I18N.SUPPORTED.map(
+        (code) =>
+          `<option value="${code}" ${state.settings.language === code ? "selected" : ""}>${code.toUpperCase()} · ${escapeHtml(I18N.LANG_NAMES[code])}</option>`
+      )
+    ].join("");
+
+    const donateBarHtml = state.donateOpen
+      ? `
+        <div class="st-donate-bar">
+          <span class="st-muted">${escapeHtml(tr("supportTitle"))}</span>
+          <div style="display:flex;gap:6px;align-items:center;">
+            <a class="st-btn st-btn-xs" href="${escapeHtml(CFG.DONATE_LINKS.kofi)}" target="_blank" rel="noopener noreferrer">${escapeHtml(tr("supportKofi"))}</a>
+            <a class="st-btn st-btn-xs" href="${escapeHtml(CFG.DONATE_LINKS.monobank)}" target="_blank" rel="noopener noreferrer">${escapeHtml(tr("supportMono"))}</a>
+          </div>
+        </div>
+      `
+      : "";
+
     drawer.innerHTML = `
       <div class="st-header">
         <div>
           <div class="st-title">StratTrader <span class="st-muted">v${escapeHtml(CFG.VERSION)}</span></div>
-          <div class="st-subtitle">Обновлено в ${updatedStr}</div>
+          <div class="st-subtitle">${escapeHtml(tr("updatedAt", updatedStr))}</div>
         </div>
         <div class="st-header-actions">
+          <select id="st-header-lang" class="st-lang-mini" title="${escapeHtml(tr("optLangLabel"))}">${miniLangOpts}</select>
           <button id="st-refresh-btn" class="st-btn st-btn-primary" ${state.loading ? "disabled" : ""}>
-            ${state.loading ? "Загрузка…" : "↻ Обновить"}
+            ${escapeHtml(state.loading ? tr("loadingBtn") : tr("refreshBtn"))}
           </button>
-          <button id="st-close-btn" class="st-btn" title="Свернуть окно (Alt+T)">✕</button>
+          <button id="st-close-btn" class="st-btn" title="${escapeHtml(tr("closeTitle"))}">✕</button>
         </div>
       </div>
       <div class="st-stats-bar">
         <div class="st-stat">
-          <span class="st-stat-label">Где вы</span>
+          <span class="st-stat-label">${escapeHtml(tr("statLocation"))}</span>
           <span class="st-stat-val" title="${escapeHtml(locLabel)}">${escapeHtml(locLabel)}</span>
         </div>
         <div class="st-stat">
-          <span class="st-stat-label">Золото</span>
+          <span class="st-stat-label">${escapeHtml(tr("statGold"))}</span>
           <span class="st-stat-val">${fmtGold(budget)}${budget !== liveGold ? "*" : ""}</span>
         </div>
         <div class="st-stat">
-          <span class="st-stat-label">Скорость</span>
+          <span class="st-stat-label">${escapeHtml(tr("statSpeed"))}</span>
           <span class="st-stat-val">${speedPct}%</span>
         </div>
         <div class="st-stat">
-          <span class="st-stat-label" title="Сколько солдат полностью одеты к бою">Одеты ⚔</span>
+          <span class="st-stat-label" title="${escapeHtml(tr("statArmedHint"))}">${escapeHtml(tr("statArmed"))}</span>
           <span class="st-stat-val">${escapeHtml(armedLabel)}</span>
         </div>
       </div>
       <div class="st-tabs">
-        <button class="st-tab ${state.tab === "trade" ? "st-active" : ""}" data-tab="trade">💰 Торговля</button>
-        <button class="st-tab ${state.tab === "army" ? "st-active" : ""}" data-tab="army">⚔ Армия</button>
-        <button class="st-tab ${state.tab === "settings" ? "st-active" : ""}" data-tab="settings">⚙ Опции</button>
+        <button class="st-tab ${state.tab === "trade" ? "st-active" : ""}" data-tab="trade">${escapeHtml(tr("tabTrade"))}</button>
+        <button class="st-tab ${state.tab === "army" ? "st-active" : ""}" data-tab="army">${escapeHtml(tr("tabArmy"))}</button>
+        <button class="st-tab ${state.tab === "settings" ? "st-active" : ""}" data-tab="settings">${escapeHtml(tr("tabSettings"))}</button>
       </div>
       <div class="st-body">${renderBody()}</div>
+      ${donateBarHtml}
       <div class="st-footer">
-        <span>Alt+T — свернуть / открыть</span>
-        <a class="st-link" href="/app/trade">Страница Market</a>
+        <span>${escapeHtml(tr("footerHotkey"))}</span>
+        <div class="st-footer-right">
+          <button type="button" id="st-donate-toggle" class="st-donate-pill">${escapeHtml(tr("supportBtn"))}</button>
+          <a class="st-link" href="/app/trade">${escapeHtml(tr("footerMarket"))}</a>
+        </div>
       </div>
     `;
 
@@ -1724,6 +2218,20 @@
       state.open = false;
       render();
     });
+
+    drawer.querySelector("#st-donate-toggle")?.addEventListener("click", () => {
+      state.donateOpen = !state.donateOpen;
+      render();
+    });
+
+    const onLangChange = (val) => {
+      state.settings.language = val;
+      toggleBtn.title = tr("openTooltip");
+      saveSettings();
+      render();
+    };
+    drawer.querySelector("#st-header-lang")?.addEventListener("change", (e) => onLangChange(e.target.value));
+    drawer.querySelector("#st-lang-select")?.addEventListener("change", (e) => onLangChange(e.target.value));
 
     drawer.querySelectorAll(".st-tab").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -1765,6 +2273,16 @@
       );
     });
 
+    drawer.querySelectorAll("[data-add-donkeys]").forEach((btn) => {
+      btn.addEventListener("click", () =>
+        addSingleItemToNativePreset(
+          btn.dataset.donkeyKey,
+          btn.dataset.donkeyName,
+          Number(btn.dataset.addDonkeys) || 1
+        )
+      );
+    });
+
     // Army sub-navigation & actions
     drawer.querySelectorAll("[data-army-sub]").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -1787,6 +2305,27 @@
       });
     });
 
+    // Multi-Culture chip toggles
+    drawer.querySelector("[data-culture-clear]")?.addEventListener("click", () => {
+      state.armyPlan.cultures = [];
+      saveSettings();
+      recomputeArmy();
+      render();
+    });
+
+    drawer.querySelectorAll("[data-culture-toggle]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const key = btn.dataset.cultureToggle;
+        const cur = new Set(state.armyPlan.cultures || []);
+        if (cur.has(key)) cur.delete(key);
+        else cur.add(key);
+        state.armyPlan.cultures = [...cur];
+        saveSettings();
+        recomputeArmy();
+        render();
+      });
+    });
+
     drawer.querySelector("#st-adv-details")?.addEventListener("toggle", (e) => {
       state.advancedOpen = e.currentTarget.open;
     });
@@ -1798,7 +2337,6 @@
       render();
     });
 
-    // Live visual feedback while dragging slider (`input`), full recompute on release (`change`)
     drawer.querySelectorAll("[data-weight-key]").forEach((inp) => {
       const k = inp.dataset.weightKey;
       inp.addEventListener("input", (e) => {
@@ -1886,11 +2424,17 @@
     bindArmyControl("#st-cat-slot", (el) => {
       state.armyPlan.catalogFilter.category = el.value;
     });
+    bindArmyControl("#st-cat-culture", (el) => {
+      state.armyPlan.catalogFilter.culture = el.value;
+    });
+    bindArmyControl("#st-cat-vig", (el) => {
+      state.armyPlan.catalogFilter.vigorFilter = el.value;
+    });
     bindArmyControl("#st-cat-sort", (el) => {
       state.armyPlan.catalogFilter.sortBy = el.value;
     });
     bindArmyControl("#st-cat-price", (el) => {
-      state.armyPlan.catalogFilter.maxPrice = Math.max(1, Number(el.value) || 40);
+      state.armyPlan.catalogFilter.maxPrice = Math.max(1, Number(el.value) || 60);
     });
     bindArmyControl("#st-cat-dmg", (el) => {
       state.armyPlan.catalogFilter.damageType = el.value;
@@ -1908,7 +2452,61 @@
     });
 
     drawer.querySelector("#st-save-preset-full")?.addEventListener("click", () => {
-      saveToNativeGamePreset(`${state.presetCustomName} (Полный)`, state.computed.armyOptimization?.fullPresetLines || []);
+      saveToNativeGamePreset(`${state.presetCustomName} (Full)`, state.computed.armyOptimization?.fullPresetLines || []);
+    });
+
+    // Discord 1-click Clan Build Share & Import
+    drawer.querySelector("#st-discord-share")?.addEventListener("click", () => {
+      const opt = state.computed.armyOptimization;
+      if (!opt || opt.empty) return;
+      const code = ARMY.encodeShareCode(state.armyPlan);
+      const cultText =
+        state.armyPlan.cultures?.length > 0
+          ? ` [${state.armyPlan.cultures.map(cultName).join(", ")}]`
+          : "";
+      const roleSummary = opt.roleResults
+        .map((rr) => {
+          const rLbl = tr(`role_${rr.roleId}`) !== `role_${rr.roleId}` ? tr(`role_${rr.roleId}`) : rr.roleTitle;
+          const gearNames = rr.items.map((it) => it.item.name).join(", ");
+          return `• **${rLbl} ×${rr.count}** (~${fmtGold(rr.kitUnitCost)}): ${gearNames}`;
+        })
+        .join("\n");
+      const msg = [
+        `⚔ **StratTrader Clan Build (${opt.totalFighters})**${cultText} — ~${fmtGold(opt.fullKitValue)}`,
+        roleSummary,
+        `📥 StratTrader Code: \`${code}\``
+      ].join("\n");
+
+      navigator.clipboard?.writeText(msg).then(() => {
+        state.successMsg = tr("discordCopied");
+        render();
+      });
+    });
+
+    drawer.querySelector("#st-toggle-import")?.addEventListener("click", () => {
+      state.importBoxOpen = !state.importBoxOpen;
+      render();
+    });
+
+    drawer.querySelector("#st-import-apply")?.addEventListener("click", () => {
+      const raw = drawer.querySelector("#st-import-input")?.value || "";
+      const decoded = ARMY.decodeShareCode(raw);
+      if (!decoded) {
+        state.error = tr("importInvalid");
+        render();
+        return;
+      }
+      state.armyPlan = {
+        ...state.armyPlan,
+        ...decoded,
+        catalogFilter: state.armyPlan.catalogFilter
+      };
+      state.importBoxOpen = false;
+      state.error = "";
+      state.successMsg = tr("importSuccess");
+      saveSettings();
+      recomputeArmy();
+      render();
     });
 
     drawer.querySelector("#st-copy-shop")?.addEventListener("click", () => {
@@ -1916,10 +2514,10 @@
         .filter((l) => l.buyQty > 0)
         .map((l) => `${l.name} x${l.buyQty} (${fmtGold(l.buyCost)})`);
       const text = lines.length
-        ? `Закупка StratTrader (${fmtGold(state.computed.armyOptimization.totalSpend)}):\n` + lines.join("\n")
-        : "Всё есть на складе";
+        ? `StratTrader (${fmtGold(state.computed.armyOptimization.totalSpend)}):\n` + lines.join("\n")
+        : tr("nothingToBuy");
       navigator.clipboard?.writeText(text).then(() => {
-        state.successMsg = "✓ Список скопирован в буфер обмена!";
+        state.successMsg = tr("copiedToast");
         render();
       });
     });
@@ -1967,6 +2565,19 @@
     });
     bindSetting("#st-hide-hostile", (el) => {
       state.settings.hideHostile = el.checked;
+    });
+    bindSetting("#st-show-autopilot", (el) => {
+      state.settings.showAutopilot = el.checked;
+    });
+    bindSetting("#st-alerts-enabled", (el) => {
+      state.settings.alertsEnabled = el.checked;
+      if (el.checked && "Notification" in window && Notification.permission === "default") {
+        Notification.requestPermission().catch(() => {});
+      }
+    });
+    bindSetting("#st-sound-enabled", (el) => {
+      state.settings.soundEnabled = el.checked;
+      if (el.checked) playChime("arrival");
     });
   }
 

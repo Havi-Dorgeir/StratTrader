@@ -47,15 +47,21 @@
   });
 
   root.STRAT_CONFIG = Object.freeze({
-    VERSION: "0.5.0",
+    VERSION: "0.6.0",
     CAMPAIGN_ID: "main",
     SUPABASE_URL: "https://bgltfnjvlrnvysacmajf.supabase.co",
     SUPABASE_ANON_KEY: "sb_publishable_JoT6G7EtLcm2vaDv799FUA_I_TxJ7QJ",
     AUTH_STORAGE_KEY: "sb-bgltfnjvlrnvysacmajf-auth-token",
     CACHE_TTL_MS: 90 * 1000,
     REF_CACHE_TTL_MS: 10 * 60 * 1000,
+    ALERT_POLL_MS: 45 * 1000,
     BATCH_SIZE: 6,
+    DONATE_LINKS: Object.freeze({
+      kofi: "https://ko-fi.com/havidorgeir/",
+      monobank: "https://send.monobank.ua/jar/6hBuKEWiqF"
+    }),
     DEFAULT_SETTINGS: {
+      language: "auto", // auto | ru | en | tr | uk | de | pl | fr
       sortBy: "goldPerHour", // goldPerHour | totalProfit | roiPct
       includeApproachTime: true,
       hideSieged: true,
@@ -63,13 +69,18 @@
       minDemandRatio: 0.0,
       overrideBudget: "", // "" = use live carried_gold
       useOwnSpeed: true,
-      showVillages: false
+      showVillages: false,
+      alertsEnabled: false,
+      soundEnabled: true,
+      showAutopilot: true,
+      futureFullAutoWalk: false // Reserved roadmap flag (disabled for account safety)
     },
     DEFAULT_ARMY_PLAN: {
       subMode: "quick", // quick | catalog | pro
       quickPreset: "myParty", // myParty | solo | line20 | antiPlate20 | cav10
       budget: "", // "" = use live carried_gold
       combatFocus: "balanced", // balanced | antiArmor | budgetMass | elite
+      cultures: [], // [] = all cultures, or array of culture keys e.g. ["vlandian", "european"]
       useOwnedGear: true,
       includeRecruits: false,
       autoScaleToBudget: true,
@@ -100,10 +111,11 @@
       },
       catalogFilter: {
         category: "one_handed",
-        maxPrice: 40,
+        maxPrice: 60,
         damageType: "all", // all | blunt | pierce | cut
-        sortBy: "pareto", // pareto | rawPower | valuePerGold | cheapest
-        maxVigor: 6,
+        sortBy: "pareto", // pareto | rawPower | valuePerGold | cheapest | culture
+        vigorFilter: "all", // all | lte1..lte5 | eq1..eq6
+        culture: "all", // all | specific culture key
         addQty: 5
       }
     }
