@@ -1,0 +1,73 @@
+name: StratTrader CI & Auto-Release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Syntax check all modules
+        run: |
+          node --check src/config.js
+          node --check src/i18n.js
+          node --check src/optimizer.js
+          node --check src/armyBuilder.js
+          node --check src/content.js
+          node --check src/popup.js
+          node --check scripts/build.js
+
+      - name: Verify 7-language i18n parity & DOM integrity
+        run: |
+          node -e '
+            const assert = require("assert");
+            const fs = require("fs");
+            require("./src/config.js");
+            require("./src/i18n.js");
+            require("./src/optimizer.js");
+            require("./src/armyBuilder.js");
+            const I18N = globalThis.STRAT_I18N;
+            const keys = Object.keys(I18N.STRINGS.ru);
+            for (const l of I18N.SUPPORTED) {
+              for (const k of keys) {
+                assert(typeof I18N.STRINGS[l][k] === "string" && I18N.STRINGS[l][k].length > 0, `Missing ${l}.${k}`);
+              }
+            }
+            const src = fs.readFileSync("./src/content.js", "utf8");
+            const ids = [...new Set([...src.matchAll(/querySelector\(["\x27]#(st-[A-Za-z0-9_-]+)["\x27]\)/g)].map(m => m[1]))];
+            for (const id of ids) assert(src.includes(`id="${id}"`), `Missing #${id}`);
+            console.log(`Verified ${keys.length} i18n keys x ${I18N.SUPPORTED.length} langs & ${ids.length} DOM IDs`);
+          '
+
+      - name: Build Chromium, Store, and Firefox packages
+        run: node scripts/build.js
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: strattrader-packages
+          path: dist/*.zip
+
+      - name: Publish GitHub Release on version tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/*-chromium.zip
+            dist/*-firefox.zip
+          generate_release_notes: true

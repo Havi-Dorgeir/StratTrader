@@ -114,6 +114,14 @@ for (const item of ["manifest.json", "README.md", "icons", "src"]) {
 const chromiumZip = path.join(DIST, `${chromiumPrefix}.zip`);
 writePosixZip(chromiumZip, chromiumEntries);
 
+// 1b. Flat-root Chromium Store archive (required by Opera Add-ons, Microsoft Edge Add-ons & Chrome Web Store)
+const storeChromiumEntries = [];
+for (const item of ["manifest.json", "icons", "src"]) {
+  collectFiles(path.join(ROOT, item), item, storeChromiumEntries);
+}
+const storeChromiumZip = path.join(DIST, `StratTrader-v${ver}-store-chromium.zip`);
+writePosixZip(storeChromiumZip, storeChromiumEntries);
+
 // 2. Firefox archive (flat root with manifest.json + gecko settings so Firefox loads the .zip directly!)
 const firefoxManifest = {
   ...baseManifest,
@@ -136,6 +144,6 @@ for (const item of ["README.md", "icons", "src"]) {
 const firefoxZip = path.join(DIST, `StratTrader-v${ver}-firefox.zip`);
 writePosixZip(firefoxZip, firefoxEntries);
 
-for (const f of [chromiumZip, firefoxZip]) {
+for (const f of [chromiumZip, storeChromiumZip, firefoxZip]) {
   console.log(`${path.basename(f)} -> ${fs.statSync(f).size} bytes`);
 }
