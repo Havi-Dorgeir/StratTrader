@@ -954,9 +954,24 @@
         const totalCost = roundCents(toCents(estUnitBuy * sellQty));
         const totalRev = roundCents(toCents(sellUnit * sellQty));
         const profit = roundCents(toCents(totalRev - totalCost));
+        const roiPct = totalCost > 0 ? (profit / totalCost) * 100 : 0;
         const gph = profit / Math.max(0.15, totalHours);
 
-        if (!bestSell || gph > bestSell.goldPerHour) {
+        const candScore =
+          settings.sortBy === "totalProfit"
+            ? profit
+            : settings.sortBy === "roiPct"
+            ? roiPct
+            : gph;
+        const prevScore = !bestSell
+          ? -Infinity
+          : settings.sortBy === "totalProfit"
+          ? bestSell.totalProfit
+          : settings.sortBy === "roiPct"
+          ? bestSell.roiPct
+          : bestSell.goldPerHour;
+
+        if (candScore > prevScore) {
           bestSell = {
             villageId: v.id,
             villageName: v.name,
@@ -968,8 +983,9 @@
             buyUnit: estUnitBuy,
             sellUnit,
             totalCost,
+            totalRevenue: totalRev,
             totalProfit: profit,
-            roiPct: totalCost > 0 ? (profit / totalCost) * 100 : 0,
+            roiPct,
             approachHours,
             tradeHours,
             effectiveHours: totalHours,

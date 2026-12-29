@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "StratTrader — StratLords Trade & Army Co-Pilot",
-  "version": "0.4.0",
-  "description": "Read-only штурман торговли и калькулятор билдов армии для StratLords: ДПС оружия, выгода стрел/болтов, саппорт-айтемы, авто-закупка по средствам и маршруты.",
+  "name": "StratTrader — Помощник торговли и армии StratLords",
+  "version": "0.5.0",
+  "description": "Понятный помощник для StratLords: куда везти товары для заработка, сколько солдат одеты к бою и что купить в магазин за 1 клик.",
   "icons": {
     "16": "icons/icon16.png",
     "48": "icons/icon48.png",
@@ -17,7 +17,7 @@
   ],
   "action": {
     "default_popup": "src/popup.html",
-    "default_title": "StratTrader Co-Pilot",
+    "default_title": "StratTrader",
     "default_icon": {
       "16": "icons/icon16.png",
       "48": "icons/icon48.png"

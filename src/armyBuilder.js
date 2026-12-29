@@ -544,19 +544,23 @@
     return parts.join(" · ");
   }
 
-  function buildParetoFrontier(candidates, focus, roleHint, customWeights) {
+  function buildParetoFrontier(candidates, focus, roleHint, customWeights, needQty = 1, useOwnedGear = false) {
+    const qty = Math.max(1, Math.floor(toNum(needQty, 1)));
     const scored = [];
     for (const it of candidates) {
       const sc = scoreItem(it, focus, roleHint, customWeights);
-      if (sc > 0) scored.push({ item: it, price: it.price, score: sc });
+      if (sc <= 0) continue;
+      const owned = useOwnedGear ? Math.min(qty, it.ownedQty) : 0;
+      const effPrice = ((qty - owned) * it.price) / qty;
+      scored.push({ item: it, price: it.price, effPrice, score: sc });
     }
-    scored.sort((a, b) => (a.price !== b.price ? a.price - b.price : b.score - a.score));
+    scored.sort((a, b) => (a.effPrice !== b.effPrice ? a.effPrice - b.effPrice : b.score - a.score));
 
     const frontier = [];
     let bestScoreSoFar = -Infinity;
     for (const entry of scored) {
       if (entry.score > bestScoreSoFar + 1e-6) {
-        if (frontier.length && Math.abs(frontier[frontier.length - 1].price - entry.price) < 1e-6) {
+        if (frontier.length && Math.abs(frontier[frontier.length - 1].effPrice - entry.effPrice) < 1e-6) {
           continue;
         }
         frontier.push(entry);
@@ -566,7 +570,8 @@
     return frontier;
   }
 
-  function buildMountPairFrontier(catalog, focus, customWeights) {
+  function buildMountPairFrontier(catalog, focus, customWeights, needQty = 1, useOwnedGear = false) {
+    const qty = Math.max(1, Math.floor(toNum(needQty, 1)));
     const mounts = catalog.filter((i) => i.purchasable && i.slotCategory === "mounts" && !i.isDonkey);
     const harnesses = catalog.filter((i) => i.purchasable && i.slotCategory === "horse_armour");
     const pairs = [];
@@ -574,25 +579,30 @@
     for (const m of mounts) {
       const mScore = scoreItem(m, focus, "cavalry", customWeights);
       if (mScore <= 0) continue;
+      const mOwned = useOwnedGear ? Math.min(qty, m.ownedQty) : 0;
+      const mEff = ((qty - mOwned) * m.price) / qty;
       for (const h of harnesses) {
         if (h.familyType !== m.familyType) continue;
         const hScore = scoreItem(h, focus, "cavalry", customWeights);
+        const hOwned = useOwnedGear ? Math.min(qty, h.ownedQty) : 0;
+        const hEff = ((qty - hOwned) * h.price) / qty;
         pairs.push({
           isPair: true,
           mount: m,
           harness: h,
           price: m.price + h.price,
+          effPrice: mEff + hEff,
           score: mScore + hScore
         });
       }
     }
 
-    pairs.sort((a, b) => (a.price !== b.price ? a.price - b.price : b.score - a.score));
+    pairs.sort((a, b) => (a.effPrice !== b.effPrice ? a.effPrice - b.effPrice : b.score - a.score));
     const frontier = [];
     let best = -Infinity;
     for (const p of pairs) {
       if (p.score > best + 1e-6) {
-        if (frontier.length && Math.abs(frontier[frontier.length - 1].price - p.price) < 1e-6) continue;
+        if (frontier.length && Math.abs(frontier[frontier.length - 1].effPrice - p.effPrice) < 1e-6) continue;
         frontier.push(p);
         best = p.score;
       }
@@ -780,9 +790,10 @@
           if (slot.flagOnly && !plan[slot.flagOnly]) continue;
           const mult = slot.ammoMultiplierFlag && plan[slot.ammoMultiplierFlag] ? 2 : 1;
 
+          const needQty = r.count * mult;
           let frontier;
           if (slot.key === "mount_pair") {
-            frontier = mountPairFrontier;
+            frontier = buildMountPairFrontier(catalog, focus, customWeights, needQty, Boolean(plan.useOwnedGear));
           } else {
             const pool = catalog.filter(
               (i) =>
@@ -790,7 +801,14 @@
                 i.slotCategory === slot.key &&
                 (i.vigor == null || i.vigor <= r.maxVigor)
             );
-            frontier = buildParetoFrontier(pool, focus, slot.roleHint || r.def.id, customWeights);
+            frontier = buildParetoFrontier(
+              pool,
+              focus,
+              slot.roleHint || r.def.id,
+              customWeights,
+              needQty,
+              Boolean(plan.useOwnedGear)
+            );
           }
           if (!frontier.length) continue;
 
@@ -930,10 +948,15 @@
           const deltaCost = trialCost - curCost;
           if (deltaCost > remGold + 1e-6) continue;
 
-          const deltaScore = (nextChoice.score - curScore) * n.weight * n.count * n.mult;
-          if (deltaScore <= 0) continue;
+          const unitCount = Math.max(1, n.count * n.mult);
+          const perUnitDeltaScore = (nextChoice.score - curScore) * n.weight;
+          if (perUnitDeltaScore <= 0) continue;
 
-          const eff = deltaCost <= 0.01 ? deltaScore * 1000 : deltaScore / Math.pow(deltaCost, priceAversion);
+          const perUnitDeltaCost = deltaCost / unitCount;
+          const eff =
+            perUnitDeltaCost <= 0.005
+              ? perUnitDeltaScore * 2000
+              : perUnitDeltaScore / Math.pow(perUnitDeltaCost, priceAversion);
           const unlockBonus = prevIdx === -1 ? 1.15 : 1.0;
           if (eff * unlockBonus > bestEfficiency) {
             bestEfficiency = eff * unlockBonus;

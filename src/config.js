@@ -2,7 +2,6 @@
 (function initStratTraderConfig(root) {
   "use strict";
 
-  // Unified cross-browser WebExtension API bridge (Firefox `browser.*` + Chromium `chrome.*`)
   const rawExt =
     typeof globalThis.browser !== "undefined" && globalThis.browser?.runtime
       ? globalThis.browser
@@ -48,7 +47,7 @@
   });
 
   root.STRAT_CONFIG = Object.freeze({
-    VERSION: "0.4.0",
+    VERSION: "0.5.0",
     CAMPAIGN_ID: "main",
     SUPABASE_URL: "https://bgltfnjvlrnvysacmajf.supabase.co",
     SUPABASE_ANON_KEY: "sb_publishable_JoT6G7EtLcm2vaDv799FUA_I_TxJ7QJ",
@@ -63,10 +62,12 @@
       hideHostile: false,
       minDemandRatio: 0.0,
       overrideBudget: "", // "" = use live carried_gold
-      useOwnSpeed: true
+      useOwnSpeed: true,
+      showVillages: false
     },
     DEFAULT_ARMY_PLAN: {
-      subMode: "squad", // squad | catalog
+      subMode: "quick", // quick | catalog | pro
+      quickPreset: "myParty", // myParty | solo | line20 | antiPlate20 | cav10
       budget: "", // "" = use live carried_gold
       combatFocus: "balanced", // balanced | antiArmor | budgetMass | elite
       useOwnedGear: true,
@@ -75,10 +76,10 @@
       doubleAmmo: false,
       infantryThrown: false,
       weights: {
-        dps: 100, // 50..200%
-        speedReach: 100, // 50..200%
-        accuracyAmmo: 100, // 50..200%
-        armor: 100 // 50..200%
+        dps: 100,
+        speedReach: 100,
+        accuracyAmmo: 100,
+        armor: 100
       },
       support: {
         tent: 0,
