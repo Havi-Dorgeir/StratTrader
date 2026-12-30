@@ -1,11 +1,14 @@
 {
   "manifest_version": 3,
-  "name": "StratTrader — StratLords Trade & Clan Army Co-Pilot",
+  "name": "StratTrader — StratLords Co-Pilot",
+  "short_name": "StratTrader",
   "version": "0.6.0",
   "description": "Co-Pilot for StratLords (RU/EN/TR/UK/DE/PL/FR): exact trade routes, clan army counter by town, culture & Vigor gear builder.",
+  "homepage_url": "https://github.com/Havi-Dorgeir/StratTrader",
   "icons": {
     "16": "icons/icon16.png",
     "48": "icons/icon48.png",
+    "64": "icons/icon64.png",
     "128": "icons/icon128.png"
   },
   "permissions": [
@@ -20,7 +23,8 @@
     "default_title": "StratTrader v0.6.0",
     "default_icon": {
       "16": "icons/icon16.png",
-      "48": "icons/icon48.png"
+      "48": "icons/icon48.png",
+      "64": "icons/icon64.png"
     }
   },
   "content_scripts": [
