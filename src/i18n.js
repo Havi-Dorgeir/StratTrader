@@ -403,6 +403,19 @@
       futureAutoDesc: "Архитектура маршрутного автомата уже встроена (см. «Пошаговый автопилот»). Полная отправка покупок и движения без клика человека сейчас намеренно заблокирована, чтобы защитить аккаунты вашего клана от анти-бот блокировки StratLords (для легальной AFK-торговли используйте внутриигровой Chartered Caravan за 1400g).",
       futureAutoChk: "Экспериментальный полный авто-ход (в разработке — защита от бана активна)",
 
+      pairTitle: "🔎 Проверить маршрут (Откуда → Куда)",
+      pairFrom: "Откуда",
+      pairTo: "Куда",
+      pairSwap: "⇄",
+      pairSameTown: "Выберите два разных города.",
+      pairUnavailable: "Товар {0} из {1} нельзя продать в {2}.",
+      pairLossBadge: "НЕВЫГОДНО ({0}/шт.)",
+      pairProfitBadge: "ВЫГОДНО (+{0}/шт.)",
+      pairBuyLine: "Покупка 1 шт. в {0}: <strong>{1}</strong> (склад {2}/{3})",
+      pairSellLine: "Продажа 1 шт. в {0}: <strong>{1}</strong> (спрос {2}/{3})",
+      pairOptLine: "Оптимально: <strong>{0} ×{1}</strong> → прибыль <strong class=\"st-profit\">+{2}</strong> (~{3})",
+      pairZeroLine: "Везти невыгодно — с учётом склада и спроса вы потеряете деньги.",
+
       safetyNote: "<strong>Безопасность:</strong> StratTrader v{0} не отправляет скрытых команд покупки/движения от вашего имени (нулевой риск бана)."
     },
 
@@ -676,6 +689,19 @@
       futureAutoTitle: "🤖 Full Auto-Walk & Auto-Trade (Future Roadmap)",
       futureAutoDesc: "The route state-machine is built in (see Step-by-Step Autopilot). Unattended background buy/move requests are intentionally locked right now to protect your clan accounts from anti-bot bans on StratLords (use the in-game Chartered Caravan for legal AFK trading).",
       futureAutoChk: "Experimental full auto-walk (roadmap — locked for account safety)",
+
+      pairTitle: "🔎 Check Pair (From → To)",
+      pairFrom: "From",
+      pairTo: "To",
+      pairSwap: "⇄",
+      pairSameTown: "Pick two different towns.",
+      pairUnavailable: "{0} from {1} cannot be sold in {2}.",
+      pairLossBadge: "LOSS ({0}/unit)",
+      pairProfitBadge: "PROFIT (+{0}/unit)",
+      pairBuyLine: "Buy 1 in {0}: <strong>{1}</strong> (stock {2}/{3})",
+      pairSellLine: "Sell 1 in {0}: <strong>{1}</strong> (demand {2}/{3})",
+      pairOptLine: "Best qty: <strong>{0} ×{1}</strong> → profit <strong class=\"st-profit\">+{2}</strong> (~{3})",
+      pairZeroLine: "Not profitable — stock surcharge and demand drop put this trade in the red.",
 
       safetyNote: "<strong>Account Safety:</strong> StratTrader v{0} never sends unattended buy/move mutations (zero ban risk)."
     },
@@ -951,6 +977,19 @@
       futureAutoDesc: "Rota durum makinesi hazır (bkz. Adım Adım Otopilot). Klan hesaplarınızı anti-bot cezalarından korumak için tıklamasız arka plan alım/hareket komutları şu an kilitlidir (yasal AFK ticaret için oyun içi Chartered Caravan kullanın).",
       futureAutoChk: "Deneysel tam oto-yürüyüş (geliştirme aşamasında — ban koruması aktif)",
 
+      pairTitle: "🔎 Rota Kontrolü (Nereden → Nereye)",
+      pairFrom: "Nereden",
+      pairTo: "Nereye",
+      pairSwap: "⇄",
+      pairSameTown: "İki farklı şehir seçin.",
+      pairUnavailable: "{1} şehrindeki {0}, {2} şehrinde satılamaz.",
+      pairLossBadge: "ZARAR ({0}/ad.)",
+      pairProfitBadge: "KÂR (+{0}/ad.)",
+      pairBuyLine: "{0} 1 ad. alış: <strong>{1}</strong> (stok {2}/{3})",
+      pairSellLine: "{0} 1 ad. satış: <strong>{1}</strong> (talep {2}/{3})",
+      pairOptLine: "En iyi adet: <strong>{0} ×{1}</strong> → kâr <strong class=\"st-profit\">+{2}</strong> (~{3})",
+      pairZeroLine: "Kârlı değil — stok ve talep cezaları nedeniyle zarar edersiniz.",
+
       safetyNote: "<strong>Hesap Güvenliği:</strong> StratTrader v{0} gizli alım/hareket komutu göndermez (sıfır ban riski)."
     },
 
@@ -1224,6 +1263,19 @@
       futureAutoTitle: "🤖 Автоходіння та автозакупівля (Заділ на майбутнє)",
       futureAutoDesc: "Архітектуру маршрутного автомата вже закладено (див. «Покроковий автопілот»). Повне автовідправлення покупок і руху без кліку людини зараз заблоковано, щоб захистити акаунти вашого клану від бану StratLords (для легальної AFK-торгівлі використовуйте Chartered Caravan за 1400g).",
       futureAutoChk: "Експериментальний повний авто-хід (у розробці — захист від бану активний)",
+
+      pairTitle: "🔎 Перевірити маршрут (Звідки → Куди)",
+      pairFrom: "Звідки",
+      pairTo: "Куди",
+      pairSwap: "⇄",
+      pairSameTown: "Оберіть два різні міста.",
+      pairUnavailable: "Товар {0} із {1} не можна продати в {2}.",
+      pairLossBadge: "НЕВИГІДНО ({0}/шт.)",
+      pairProfitBadge: "ВИГІДНО (+{0}/шт.)",
+      pairBuyLine: "Купівля 1 шт. у {0}: <strong>{1}</strong> (склад {2}/{3})",
+      pairSellLine: "Продаж 1 шт. у {0}: <strong>{1}</strong> (попит {2}/{3})",
+      pairOptLine: "Оптимально: <strong>{0} ×{1}</strong> → прибуток <strong class=\"st-profit\">+{2}</strong> (~{3})",
+      pairZeroLine: "Везти невигідно — через склад і попит ви підете в мінус.",
 
       safetyNote: "<strong>Безпека:</strong> StratTrader v{0} не надсилає прихованих команд купівлі/руху (нульовий ризик бану)."
     },
@@ -1499,6 +1551,19 @@
       futureAutoDesc: "Die Routen-Zustandsmaschine ist integriert (siehe Autopilot). Klickfreie Hintergrund-Käufe/Märsche sind aktuell gesperrt, um eure Clan-Accounts vor Anti-Bot-Sperren auf StratLords zu schützen (für legales AFK-Handeln Chartered Caravan nutzen).",
       futureAutoChk: "Experimenteller Voll-Autopilot (Roadmap — zum Schutz gesperrt)",
 
+      pairTitle: "🔎 Route prüfen (Von → Nach)",
+      pairFrom: "Von",
+      pairTo: "Nach",
+      pairSwap: "⇄",
+      pairSameTown: "Zwei verschiedene Städte wählen.",
+      pairUnavailable: "{0} aus {1} kann in {2} nicht verkauft werden.",
+      pairLossBadge: "VERLUST ({0}/Stk.)",
+      pairProfitBadge: "GEWINN (+{0}/Stk.)",
+      pairBuyLine: "Kauf 1 Stk. in {0}: <strong>{1}</strong> (Lager {2}/{3})",
+      pairSellLine: "Verkauf 1 Stk. in {0}: <strong>{1}</strong> (Nachfrage {2}/{3})",
+      pairOptLine: "Optimal: <strong>{0} ×{1}</strong> → Gewinn <strong class=\"st-profit\">+{2}</strong> (~{3})",
+      pairZeroLine: "Nicht profitabel — Lageraufschlag und Nachfragerabatt verursachen Verlust.",
+
       safetyNote: "<strong>Account-Sicherheit:</strong> StratTrader v{0} sendet keine automatischen Kauf-/Marschbefehle (kein Bannrisiko)."
     },
 
@@ -1773,6 +1838,19 @@
       futureAutoDesc: "Maszyna stanów trasy jest już gotowa (zob. Autopilot krok po kroku). Automatyczne zakupy/marsz w tle bez kliknięcia są zablokowane dla ochrony kont klanu przed banem anty-botowym StratLords (do legalnego handlu AFK używaj Chartered Caravan).",
       futureAutoChk: "Eksperymentalny pełny auto-marsz (w budowie — ochrona przed banem aktywna)",
 
+      pairTitle: "🔎 Sprawdź trasę (Skąd → Dokąd)",
+      pairFrom: "Skąd",
+      pairTo: "Dokąd",
+      pairSwap: "⇄",
+      pairSameTown: "Wybierz dwa różne miasta.",
+      pairUnavailable: "Towaru {0} z {1} nie można sprzedać w {2}.",
+      pairLossBadge: "STRATA ({0}/szt.)",
+      pairProfitBadge: "ZYSK (+{0}/szt.)",
+      pairBuyLine: "Zakup 1 szt. w {0}: <strong>{1}</strong> (zapas {2}/{3})",
+      pairSellLine: "Sprzedaż 1 szt. w {0}: <strong>{1}</strong> (popyt {2}/{3})",
+      pairOptLine: "Optymalnie: <strong>{0} ×{1}</strong> → zysk <strong class=\"st-profit\">+{2}</strong> (~{3})",
+      pairZeroLine: "Nieopłacalne — dopłata za zapas i spadek popytu dają stratę.",
+
       safetyNote: "<strong>Bezpieczeństwo konta:</strong> StratTrader v{0} nie wysyła ukrytych komend zakupu/ruchu (zero ryzyka bana)."
     },
 
@@ -2046,6 +2124,19 @@
       futureAutoTitle: "🤖 Marche & commerce 100% auto (Prévu pour l’avenir)",
       futureAutoDesc: "L’automate d’itinéraire est déjà intégré (voir Pilote auto pas-à-pas). Les achats/déplacements en arrière-plan sans clic humain sont verrouillés afin de protéger les comptes de votre clan contre les bans anti-bot StratLords (utilisez la Chartered Caravan pour le commerce AFK légal).",
       futureAutoChk: "Auto-marche complète expérimentale (en développement — protection anti-ban active)",
+
+      pairTitle: "🔎 Vérifier trajet (De → Vers)",
+      pairFrom: "De",
+      pairTo: "Vers",
+      pairSwap: "⇄",
+      pairSameTown: "Choisissez deux villes différentes.",
+      pairUnavailable: "{0} de {1} ne peut pas être vendu à {2}.",
+      pairLossBadge: "PERTE ({0}/u.)",
+      pairProfitBadge: "PROFIT (+{0}/u.)",
+      pairBuyLine: "Achat 1 u. à {0} : <strong>{1}</strong> (stock {2}/{3})",
+      pairSellLine: "Vente 1 u. à {0} : <strong>{1}</strong> (demande {2}/{3})",
+      pairOptLine: "Optimal : <strong>{0} ×{1}</strong> → profit <strong class=\"st-profit\">+{2}</strong> (~{3})",
+      pairZeroLine: "Non rentable — la surtaxe de stock et la baisse de demande causent une perte.",
 
       safetyNote: "<strong>Sécurité :</strong> StratTrader v{0} n’envoie aucune action d’achat/mouvement cachée (risque de ban nul)."
     }

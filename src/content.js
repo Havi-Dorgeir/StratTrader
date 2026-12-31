@@ -19,6 +19,9 @@
     tab: "trade", // trade | army | settings
     tradeView: "auto", // auto -> 'here' | 'all' | 'chains' | 'hold'
     advancedOpen: false,
+    pairOpen: false,
+    pairFromId: "",
+    pairToId: "",
     importBoxOpen: false,
     donateOpen: false,
     loading: false,
@@ -1401,6 +1404,99 @@
     return caravanCard + cards;
   }
 
+  function renderPairCheckerCard() {
+    const towns = [...state.data.townMap.values()].sort((a, b) => a.name.localeCompare(b.name));
+    if (towns.length < 2) return "";
+
+    if (!state.pairFromId || !state.data.townMap.has(state.pairFromId)) {
+      const curId = getCurrentNodeId();
+      state.pairFromId = curId && state.data.townMap.has(curId) ? curId : towns[0].id;
+    }
+    if (!state.pairToId || !state.data.townMap.has(state.pairToId)) {
+      const alt = towns.find((t) => t.id !== state.pairFromId) || towns[1];
+      state.pairToId = alt.id;
+    }
+
+    const optsHtml = (selectedId) =>
+      towns
+        .map(
+          (t) =>
+            `<option value="${escapeHtml(t.id)}" ${t.id === selectedId ? "selected" : ""}>${escapeHtml(t.name)}</option>`
+        )
+        .join("");
+
+    const refSettings = state.data.reference?.settings || [];
+    const dishonourPct = OPT.getDishonourSurchargePct(state.data.snapshot?.viewer?.honour ?? 0, refSettings);
+    const goldPrecision2 = state.data.snapshot?.viewer ? state.data.snapshot.viewer.gold_precision === 2 : true;
+    const townPricingActive =
+      state.data.overview?.town_price_version === 1 ||
+      refSettings.some((s) => s.key === "town_price_version" && s.numeric_value === 1);
+
+    const res = OPT.evaluatePairRoute({
+      fromId: state.pairFromId,
+      toId: state.pairToId,
+      townMap: state.data.townMap,
+      goodById: state.data.goodById,
+      townPricesById: state.data.townPricesById,
+      distEngine: state.data.distEngine,
+      budget: getEffectiveBudget(),
+      speedState: state.data.speed,
+      refSettings,
+      dishonourPct,
+      goldPrecision2,
+      townPricingActive
+    });
+
+    let resultHtml = "";
+    if (!res || res.sameTown) {
+      resultHtml = `<div class="st-muted">${escapeHtml(tr("pairSameTown"))}</div>`;
+    } else if (res.unavailable) {
+      resultHtml = `<div class="st-muted">${escapeHtml(tr("pairUnavailable", res.goodName, res.fromName, res.toName))}</div>`;
+    } else {
+      const isGood = res.netPerUnit > 0;
+      const badgeText = isGood
+        ? tr("pairProfitBadge", fmtGoldExact(res.netPerUnit))
+        : tr("pairLossBadge", fmtGoldExact(res.netPerUnit));
+      resultHtml = `
+        <div class="st-subtip" style="border-color:${isGood ? "rgba(110,231,160,0.45)" : "rgba(248,113,113,0.48)"};">
+          <div class="st-row">
+            <strong>${escapeHtml(res.goodName)}</strong>
+            <span class="st-badge ${isGood ? "st-badge-demand" : "st-badge-danger"}">${escapeHtml(badgeText)}</span>
+          </div>
+          <div>${tr("pairBuyLine", escapeHtml(res.fromName), fmtGoldExact(res.buyUnitFirst), res.stock, res.stockCap)}</div>
+          <div>${tr("pairSellLine", escapeHtml(res.toName), fmtGoldExact(res.sellUnitFirst), res.toDemand, res.toDemandCap)}</div>
+          <div style="margin-top:3px;">
+            ${
+              res.profitable
+                ? tr("pairOptLine", escapeHtml(res.goodName), res.qty, fmtGold(res.totalProfit), fmtHours(res.travelHours))
+                : `<span class="st-loss">${escapeHtml(tr("pairZeroLine"))}</span>`
+            }
+          </div>
+        </div>
+      `;
+    }
+
+    return `
+      <details class="st-details" id="st-pair-details" ${state.pairOpen ? "open" : ""}>
+        <summary>${escapeHtml(tr("pairTitle"))}</summary>
+        <div class="st-details-body">
+          <div style="display:grid;grid-template-columns:1fr auto 1fr;gap:5px;align-items:end;">
+            <div class="st-field">
+              <label for="st-pair-from">${escapeHtml(tr("pairFrom"))}</label>
+              <select id="st-pair-from">${optsHtml(state.pairFromId)}</select>
+            </div>
+            <button type="button" id="st-pair-swap" class="st-btn st-btn-xs" style="height:29px;margin-bottom:1px;" title="Swap">${escapeHtml(tr("pairSwap"))}</button>
+            <div class="st-field">
+              <label for="st-pair-to">${escapeHtml(tr("pairTo"))}</label>
+              <select id="st-pair-to">${optsHtml(state.pairToId)}</select>
+            </div>
+          </div>
+          ${resultHtml}
+        </div>
+      </details>
+    `;
+  }
+
   function renderTradeTab() {
     const view = state.tradeView === "auto" ? "all" : state.tradeView;
     const holdCount = state.computed.inventoryAdvice.length;
@@ -1448,7 +1544,7 @@
       content = villageToggle + villagesHtml + routesHtml;
     }
 
-    return renderAutopilotBar() + renderTradeHeroAdvice() + pills + content;
+    return renderAutopilotBar() + renderTradeHeroAdvice() + pills + renderPairCheckerCard() + content;
   }
 
   // =========================================================================
@@ -2254,6 +2350,27 @@
     drawer.querySelector("#st-toggle-villages")?.addEventListener("change", (e) => {
       state.settings.showVillages = e.target.checked;
       saveSettings();
+      render();
+    });
+
+    drawer.querySelector("#st-pair-details")?.addEventListener("toggle", (e) => {
+      state.pairOpen = e.currentTarget.open;
+    });
+    drawer.querySelector("#st-pair-from")?.addEventListener("change", (e) => {
+      state.pairFromId = e.target.value;
+      state.pairOpen = true;
+      render();
+    });
+    drawer.querySelector("#st-pair-to")?.addEventListener("change", (e) => {
+      state.pairToId = e.target.value;
+      state.pairOpen = true;
+      render();
+    });
+    drawer.querySelector("#st-pair-swap")?.addEventListener("click", () => {
+      const tmp = state.pairFromId;
+      state.pairFromId = state.pairToId;
+      state.pairToId = tmp;
+      state.pairOpen = true;
       render();
     });
 

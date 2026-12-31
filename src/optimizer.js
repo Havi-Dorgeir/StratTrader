@@ -1526,6 +1526,104 @@
     return worst;
   }
 
+  /**
+   * Direct A -> B Pair Checker (shows exact buy/sell prices even if the trip LOSES money!).
+   */
+  function evaluatePairRoute({
+    fromId,
+    toId,
+    townMap,
+    goodById,
+    townPricesById,
+    distEngine,
+    budget,
+    speedState,
+    refSettings,
+    dishonourPct = 0,
+    goldPrecision2 = true,
+    townPricingActive = true
+  }) {
+    const fromTown = townMap?.get(fromId);
+    const toTown = townMap?.get(toId);
+    if (!fromTown || !toTown) return null;
+    if (fromId === toId) return { sameTown: true, fromName: fromTown.name };
+
+    const fromRows = townPricesById?.get(fromId);
+    const exportRow = fromRows?.find((r) => r.trade_good_id === fromTown.trade_good_id || r.is_export);
+    const rawExportBase = toNum(exportRow?.market_price ?? fromTown.export_price, 0);
+    const goodMeta = goodById?.get(fromTown.trade_good_id);
+    const isAdvanced = !goodMeta?.good_tier || goodMeta.good_tier === "advanced";
+    const demandCost = Math.max(1, Math.floor(toNum(goodMeta?.demand_cost, 1)));
+
+    const destRows = townPricesById?.get(toId);
+    const sellRow = destRows?.find((r) => r.trade_good_id === fromTown.trade_good_id);
+
+    if (!fromTown.trade_good_id || rawExportBase <= 0 || !sellRow || sellRow.is_export) {
+      return {
+        unavailable: true,
+        fromName: fromTown.name,
+        toName: toTown.name,
+        goodName: fromTown.trade_good_name || "—"
+      };
+    }
+
+    const baseBuy = applyDishonour(rawExportBase, dishonourPct);
+    const baseSell = toNum(sellRow.current_price, 0);
+    const buyPool = townPricingActive && isAdvanced ? fromTown.stockPool : null;
+    const sellPool =
+      townPricingActive && isAdvanced
+        ? makePool(toTown.demandInfo.demand, toTown.demandInfo.capacity, demandCost)
+        : null;
+
+    const buy1 = quoteTrade("buy", baseBuy, 1, buyPool, goldPrecision2);
+    const sell1 = quoteTrade("sell", baseSell, 1, sellPool, goldPrecision2);
+    const net1 = roundCents(toCents(sell1.unitFirst) - toCents(buy1.unitFirst));
+
+    const maxBuyByGold = maxAffordableQty(baseBuy, fromTown.trade_stock, Math.max(0, toNum(budget, 0)), buyPool, goldPrecision2);
+    const maxSellByDemand = sellPool
+      ? Math.floor(sellPool.remaining / sellPool.pointsPerUnit)
+      : toTown.demandInfo.demand;
+    const maxFeasible = Math.min(maxBuyByGold, maxSellByDemand);
+
+    const opt =
+      maxFeasible > 0
+        ? findOptimalTradeQty(baseBuy, buyPool, baseSell, sellPool, maxFeasible, goldPrecision2)
+        : { qty: 0, buyQuote: null, sellQuote: null, profit: 0 };
+
+    const distMin = resolvePairDistanceMinutes(fromId, toId, townMap, townPricesById, distEngine);
+    const loadEst = estimateSpeedWithCargo(speedState, Math.max(0, opt.qty), refSettings, true);
+    const travelHours = Math.max(0.15, (distMin / 60) / Math.max(0.2, loadEst.speed));
+
+    return {
+      fromId,
+      fromName: fromTown.name,
+      toId,
+      toName: toTown.name,
+      goodName: fromTown.trade_good_name,
+      stock: fromTown.trade_stock,
+      stockCap: fromTown.trade_capacity,
+      surchargePct: fromTown.surchargePct,
+      toDemand: toTown.demandInfo.demand,
+      toDemandCap: toTown.demandInfo.capacity,
+      toDemandPct: toTown.demandInfo.pct,
+      discountPct: toTown.demandInfo.discountPct,
+      demandedHere: Boolean(sellRow.demanded_here),
+      buyUnitFirst: buy1.unitFirst,
+      sellUnitFirst: sell1.unitFirst,
+      netPerUnit: net1,
+      profitable: opt.qty > 0 && opt.profit > 0,
+      qty: opt.qty,
+      totalCost: opt.buyQuote?.total || 0,
+      totalRevenue: opt.sellQuote?.total || 0,
+      totalProfit: opt.profit || 0,
+      distMin,
+      travelHours,
+      goldPerHour: opt.profit > 0 ? opt.profit / travelHours : 0,
+      toSiege: toTown.under_siege,
+      toHostile: toTown.isHostileTown
+    };
+  }
+
   root.STRAT_OPTIMIZER = Object.freeze({
     getDishonourSurchargePct,
     makePool,
@@ -1547,6 +1645,7 @@
     computeSplitTradeAdvice,
     analyzePackAnimalUpgrade,
     computeAutopilotState,
-    checkImmediateThreats
+    checkImmediateThreats,
+    evaluatePairRoute
   });
 })(globalThis);
