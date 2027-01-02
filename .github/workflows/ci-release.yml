@@ -51,7 +51,11 @@ jobs:
             const src = fs.readFileSync("./src/content.js", "utf8");
             const ids = [...new Set([...src.matchAll(/querySelector\(["\x27]#(st-[A-Za-z0-9_-]+)["\x27]\)/g)].map(m => m[1]))];
             for (const id of ids) assert(src.includes(`id="${id}"`), `Missing #${id}`);
-            console.log(`Verified ${keys.length} i18n keys x ${I18N.SUPPORTED.length} langs & ${ids.length} DOM IDs`);
+            const css = fs.readFileSync("./src/overlay.css", "utf8");
+            for (const cls of ["st-ring-enemy", "st-ring-friend", "st-ring-ally", "st-ring-neutral"]) {
+              assert(css.includes(cls), `Missing CSS class ${cls}`);
+            }
+            console.log(`Verified ${keys.length} i18n keys x ${I18N.SUPPORTED.length} langs, ${ids.length} DOM IDs, 4 ring classes`);
           '
 
       - name: Build Chromium, Store, and Firefox packages
@@ -71,3 +75,115 @@ jobs:
             dist/*-chromium.zip
             dist/*-firefox.zip
           generate_release_notes: true
+
+  publish-firefox-amo:
+    needs: test-and-build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    env:
+      AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
+      AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+    steps:
+      - name: Check AMO secrets
+        id: check
+        run: |
+          if [ -n "$AMO_JWT_ISSUER" ] && [ -n "$AMO_JWT_SECRET" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "Skipping Mozilla AMO deploy: set AMO_JWT_ISSUER and AMO_JWT_SECRET in repo Secrets."
+          fi
+
+      - name: Download built packages
+        if: steps.check.outputs.enabled == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: strattrader-packages
+          path: dist
+
+      - name: Setup Node.js
+        if: steps.check.outputs.enabled == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Submit to Mozilla Add-ons (AMO)
+        if: steps.check.outputs.enabled == 'true'
+        run: |
+          mkdir -p firefox-src
+          unzip -o dist/*-firefox.zip -d firefox-src
+          npx --yes web-ext sign \
+            --channel=listed \
+            --source-dir=firefox-src \
+            --artifacts-dir=amo-out \
+            --api-key="$AMO_JWT_ISSUER" \
+            --api-secret="$AMO_JWT_SECRET"
+
+  publish-edge-store:
+    needs: test-and-build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    env:
+      EDGE_PRODUCT_ID: ${{ secrets.EDGE_PRODUCT_ID || '5b4e95ad-2049-422b-aa84-04555a4a9983' }}
+      EDGE_CLIENT_ID: ${{ secrets.EDGE_CLIENT_ID }}
+      EDGE_API_KEY: ${{ secrets.EDGE_API_KEY }}
+    steps:
+      - name: Check Edge API secrets
+        id: check
+        run: |
+          if [ -n "$EDGE_CLIENT_ID" ] && [ -n "$EDGE_API_KEY" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "Skipping Edge Add-ons deploy: set EDGE_CLIENT_ID and EDGE_API_KEY in repo Secrets."
+          fi
+
+      - name: Download built packages
+        if: steps.check.outputs.enabled == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: strattrader-packages
+          path: dist
+
+      - name: Upload & Publish to Microsoft Edge Add-ons API v1.1
+        if: steps.check.outputs.enabled == 'true'
+        run: |
+          set -euo pipefail
+          ZIP_FILE=$(ls dist/*-store-chromium.zip | head -n 1)
+          echo "Uploading $ZIP_FILE to Edge product $EDGE_PRODUCT_ID..."
+
+          UPLOAD_OP=$(curl -sS -D - -o /tmp/edge_up.txt -X POST \
+            "https://api.addons.microsoftedge.microsoft.com/v1/products/${EDGE_PRODUCT_ID}/submissions/draft/package" \
+            -H "Authorization: ApiKey ${EDGE_API_KEY}" \
+            -H "X-ClientID: ${EDGE_CLIENT_ID}" \
+            -H "Content-Type: application/zip" \
+            --data-binary "@${ZIP_FILE}" | grep -i '^location:' | tr -d '\r' | awk '{print $2}')
+
+          if [ -z "$UPLOAD_OP" ]; then
+            echo "Upload failed:"; cat /tmp/edge_up.txt; exit 1
+          fi
+
+          OP_ID="${UPLOAD_OP##*/}"
+          echo "Upload operation: $OP_ID"
+          for i in $(seq 1 24); do
+            STATUS_JSON=$(curl -sS \
+              "https://api.addons.microsoftedge.microsoft.com/v1/products/${EDGE_PRODUCT_ID}/submissions/draft/package/operations/${OP_ID}" \
+              -H "Authorization: ApiKey ${EDGE_API_KEY}" \
+              -H "X-ClientID: ${EDGE_CLIENT_ID}")
+            STATUS=$(echo "$STATUS_JSON" | node -e "const d = JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d.status || '');")
+            echo "Check $i: $STATUS"
+            if [ "$STATUS" = "Succeeded" ]; then break; fi
+            if [ "$STATUS" = "Failed" ]; then echo "$STATUS_JSON"; exit 1; fi
+            sleep 5
+          done
+
+          echo "Submitting draft for Edge Store publication..."
+          PUB_CODE=$(curl -sS -o /tmp/edge_pub.txt -w "%{http_code}" -X POST \
+            "https://api.addons.microsoftedge.microsoft.com/v1/products/${EDGE_PRODUCT_ID}/submissions" \
+            -H "Authorization: ApiKey ${EDGE_API_KEY}" \
+            -H "X-ClientID: ${EDGE_CLIENT_ID}" \
+            -H "Content-Type: application/json" \
+            -d '{"notes":"Automated CI/CD release from GitHub Actions. Read-only StratLords companion (Guest Mode available at https://stratlords.online/app/trade without login)."}')
+          echo "Publish HTTP $PUB_CODE"
+          cat /tmp/edge_pub.txt
+          test "$PUB_CODE" -eq 202 -o "$PUB_CODE" -eq 200
