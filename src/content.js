@@ -22,6 +22,8 @@
     pairOpen: false,
     pairFromId: "",
     pairToId: "",
+    clanMarksOpen: false,
+    clanMarkSearch: "",
     importBoxOpen: false,
     donateOpen: false,
     loading: false,
@@ -347,7 +349,16 @@
   function loadSettings() {
     EXT.storage.get(["stratTraderSettings", "stratTraderArmyPlan"], (res) => {
       if (res?.stratTraderSettings) {
-        state.settings = { ...CFG.DEFAULT_SETTINGS, ...res.stratTraderSettings };
+        const savedS = res.stratTraderSettings;
+        state.settings = {
+          ...CFG.DEFAULT_SETTINGS,
+          ...savedS,
+          mapMarks: {
+            ...CFG.DEFAULT_SETTINGS.mapMarks,
+            ...(savedS.mapMarks || {}),
+            clanOverrides: { ...(savedS.mapMarks?.clanOverrides || {}) }
+          }
+        };
       }
       if (res?.stratTraderArmyPlan) {
         const saved = res.stratTraderArmyPlan;
@@ -692,6 +703,7 @@
     }
 
     evaluateAlerts();
+    scheduleMapRings();
   }
 
   async function refreshMarket(force = false, silent = false) {
@@ -1029,12 +1041,153 @@
     }
   }, 900);
 
+  // ---- Live Map Diplomacy Rings on StratLords Leaflet map (/app/play) ----
+  const RING_CLASSES = ["st-ring-enemy", "st-ring-friend", "st-ring-ally", "st-ring-neutral"];
+  let ringRaf = 0;
+  let observedPane = null;
+  let ringObserver = null;
+
+  function ensureMapMarks() {
+    if (!state.settings.mapMarks) {
+      state.settings.mapMarks = {
+        enabled: true,
+        autoFromRelations: true,
+        showNeutral: true,
+        clanOverrides: {}
+      };
+    }
+    if (!state.settings.mapMarks.clanOverrides) state.settings.mapMarks.clanOverrides = {};
+    return state.settings.mapMarks;
+  }
+
+  function resolveArmyRingTag(army) {
+    const mm = ensureMapMarks();
+    if (!mm.enabled || !army || army.is_bandit) return null;
+    const fid = army.faction_id || null;
+    if (fid && Object.prototype.hasOwnProperty.call(mm.clanOverrides, fid)) {
+      const ov = mm.clanOverrides[fid];
+      if (ov === "none") return null;
+      if (["enemy", "friend", "ally", "neutral"].includes(ov)) return ov;
+    }
+
+    const myFactionId =
+      state.data.snapshot?.viewer?.faction_id || state.data.relations?.my_faction_id || null;
+    const myArmyId = state.data.snapshot?.viewer?.army_id || null;
+    if (army.id && myArmyId && army.id === myArmyId) return "friend";
+
+    if (mm.autoFromRelations && fid) {
+      if (myFactionId && fid === myFactionId) return "friend";
+      const stance = state.data.stanceByFaction?.get(fid);
+      if (stance === "hostile") return "enemy";
+      if (stance === "ally") return "ally";
+    }
+    return mm.showNeutral ? "neutral" : null;
+  }
+
+  function getKnownClansForMarks() {
+    const map = new Map();
+    const snap = state.data.snapshot;
+    const myFactionId = snap?.viewer?.faction_id || state.data.relations?.my_faction_id || null;
+    for (const f of state.data.reference?.factions || []) {
+      if (!f?.id) continue;
+      map.set(f.id, { id: f.id, name: f.name || f.id, color: f.color || "#9ca3af", partyCount: 0, isOwn: f.id === myFactionId });
+    }
+    for (const a of snap?.armies || []) {
+      if (!a || a.is_bandit || !a.faction_id) continue;
+      if (!map.has(a.faction_id)) {
+        map.set(a.faction_id, {
+          id: a.faction_id,
+          name: a.house_name || a.faction_id.slice(0, 8),
+          color: a.house_color || "#9ca3af",
+          partyCount: 0,
+          isOwn: a.faction_id === myFactionId
+        });
+      }
+      map.get(a.faction_id).partyCount += 1;
+    }
+    const mm = ensureMapMarks();
+    return [...map.values()].sort((a, b) => {
+      const aOv = Boolean(mm.clanOverrides[a.id]);
+      const bOv = Boolean(mm.clanOverrides[b.id]);
+      if (aOv !== bOv) return aOv ? -1 : 1;
+      if (a.isOwn !== b.isOwn) return a.isOwn ? -1 : 1;
+      if (b.partyCount !== a.partyCount) return b.partyCount - a.partyCount;
+      return a.name.localeCompare(b.name);
+    });
+  }
+
+  function applyMapDiplomacyRings() {
+    if (!window.location.pathname.startsWith("/app/play")) return;
+    const pane = document.querySelector(".leaflet-marker-pane");
+    if (!pane) return;
+
+    if (pane !== observedPane) {
+      if (ringObserver) ringObserver.disconnect();
+      observedPane = pane;
+      ringObserver = new MutationObserver(() => scheduleMapRings());
+      ringObserver.observe(pane, { childList: true, subtree: true });
+    }
+
+    const mm = ensureMapMarks();
+    const wraps = pane.querySelectorAll(".army-icon-wrap");
+    if (!wraps.length) return;
+
+    if (!mm.enabled) {
+      wraps.forEach((w) => w.classList.remove(...RING_CLASSES));
+      return;
+    }
+
+    const armies = state.data.snapshot?.armies || [];
+    const byName = new Map();
+    for (const a of armies) {
+      if (!a || a.is_bandit || !a.name) continue;
+      const key = String(a.name).trim().toLowerCase();
+      if (!byName.has(key)) byName.set(key, []);
+      byName.get(key).push(a);
+    }
+
+    for (const w of wraps) {
+      const inner = w.querySelector("[title]");
+      const rawTitle = (inner?.getAttribute("title") || "").trim().toLowerCase();
+      let army = null;
+      if (rawTitle) {
+        const list = byName.get(rawTitle);
+        if (list && list.length > 0) army = list[0];
+        else {
+          // Handle formatted titles like "Caravan · Name" or house prefix
+          const hit = armies.find(
+            (a) => a && !a.is_bandit && a.name && rawTitle.includes(String(a.name).trim().toLowerCase())
+          );
+          if (hit) army = hit;
+        }
+      }
+      const tag = army ? resolveArmyRingTag(army) : null;
+      w.classList.remove(...RING_CLASSES);
+      if (tag) w.classList.add(`st-ring-${tag}`);
+    }
+  }
+
+  function scheduleMapRings() {
+    if (ringRaf) return;
+    ringRaf = window.requestAnimationFrame(() => {
+      ringRaf = 0;
+      applyMapDiplomacyRings();
+    });
+  }
+
   // Passive background polling for Arrival & Enemy Radar alerts when enabled
   window.setInterval(() => {
     if (state.settings.alertsEnabled && isAppRoute() && !state.loading) {
       refreshMarket(true, true);
     }
   }, CFG.ALERT_POLL_MS);
+
+  // Keep map rings synced after SPA transitions onto /app/play
+  window.setInterval(() => {
+    if (window.location.pathname.startsWith("/app/play") && state.data.snapshot?.armies?.length) {
+      applyMapDiplomacyRings();
+    }
+  }, 1800);
 
   // =========================================================================
   // TAB 1: 💰 TRADE (Hero + Autopilot + Demand-Split + Pack Animals)
@@ -2073,11 +2226,73 @@
     `;
   }
 
+  function renderMapClanMarksCard() {
+    const mm = ensureMapMarks();
+    const clans = getKnownClansForMarks();
+    const search = (state.clanMarkSearch || "").trim().toLowerCase();
+    const filtered = search
+      ? clans.filter((c) => c.name.toLowerCase().includes(search))
+      : clans.slice(0, 40);
+
+    const rowsHtml = filtered.length
+      ? filtered
+          .map((c) => {
+            const ov = mm.clanOverrides[c.id] || "";
+            const effective = ov || (c.isOwn ? "friend" : state.data.stanceByFaction?.get(c.id) === "hostile" ? "enemy" : state.data.stanceByFaction?.get(c.id) === "ally" ? "ally" : "neutral");
+            return `
+              <div class="st-clan-mark-row">
+                <span class="st-clan-mark-name" title="${escapeHtml(c.name)}">
+                  <span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${escapeHtml(c.color)};margin-right:5px;"></span>
+                  <strong>${escapeHtml(c.name)}</strong>${c.partyCount > 0 ? ` <span class="st-muted">(${c.partyCount})</span>` : ""}
+                </span>
+                <div class="st-mark-btns">
+                  <button type="button" class="st-mark-dot ${effective === "enemy" ? "st-active" : ""}" data-mark-clan="${escapeHtml(c.id)}" data-mark-val="enemy" title="Enemy (Red)">🔴</button>
+                  <button type="button" class="st-mark-dot ${effective === "friend" ? "st-active" : ""}" data-mark-clan="${escapeHtml(c.id)}" data-mark-val="friend" title="Friend (Green)">🟢</button>
+                  <button type="button" class="st-mark-dot ${effective === "ally" ? "st-active" : ""}" data-mark-clan="${escapeHtml(c.id)}" data-mark-val="ally" title="Ally (Blue)">🔵</button>
+                  <button type="button" class="st-mark-dot ${effective === "neutral" ? "st-active" : ""}" data-mark-clan="${escapeHtml(c.id)}" data-mark-val="neutral" title="Neutral (White)">⚪</button>
+                  ${ov ? `<button type="button" class="st-mark-dot" data-mark-clan="${escapeHtml(c.id)}" data-mark-val="" title="Auto">×</button>` : ""}
+                </div>
+              </div>
+            `;
+          })
+          .join("")
+      : `<div class="st-muted">${escapeHtml(tr("mapMarksEmpty"))}</div>`;
+
+    const activeCount = Object.keys(mm.clanOverrides).length;
+    return `
+      <details class="st-details" id="st-marks-details" ${state.clanMarksOpen ? "open" : ""}>
+        <summary>${escapeHtml(tr("mapMarksTitle"))}${activeCount > 0 ? ` <span class="st-badge st-badge-danger">${activeCount}</span>` : ""}</summary>
+        <div class="st-details-body">
+          <div class="st-muted">${escapeHtml(tr("mapMarksLegend"))}</div>
+          <label class="st-checkbox">
+            <input id="st-marks-enabled" type="checkbox" ${mm.enabled ? "checked" : ""} />
+            <span>${escapeHtml(tr("mapMarksEnable"))}</span>
+          </label>
+          <label class="st-checkbox">
+            <input id="st-marks-auto" type="checkbox" ${mm.autoFromRelations ? "checked" : ""} />
+            <span>${escapeHtml(tr("mapMarksAuto"))}</span>
+          </label>
+          <label class="st-checkbox">
+            <input id="st-marks-neutral" type="checkbox" ${mm.showNeutral ? "checked" : ""} />
+            <span>${escapeHtml(tr("mapMarksNeutral"))}</span>
+          </label>
+          <div class="st-row" style="gap:5px;">
+            <input id="st-marks-search" type="text" placeholder="${escapeHtml(tr("mapMarksSearch"))}" value="${escapeHtml(state.clanMarkSearch)}" style="flex:1;padding:5px 8px;border-radius:6px;border:1px solid rgba(214,169,93,0.35);background:#150f0a;color:#f4e6c9;font-size:11.5px;" />
+            <button type="button" id="st-marks-reset" class="st-btn st-btn-xs">${escapeHtml(tr("mapMarksReset"))}</button>
+          </div>
+          <div class="st-clan-mark-list">${rowsHtml}</div>
+        </div>
+      </details>
+    `;
+  }
+
   function renderArmyTab() {
     const clanCard = renderClanForcesCard();
+    const marksCard = renderMapClanMarksCard();
     if (!state.data.catalog.length) {
       return (
         clanCard +
+        marksCard +
         renderArmyStatusCard() +
         `<div class="st-empty">${escapeHtml(tr("armyLoginHint"))}</div>`
       );
@@ -2097,7 +2312,7 @@
     else if (sub === "pro") body = renderProCustomArmyMode();
     else body = renderQuickArmyMode();
 
-    return clanCard + renderArmyStatusCard() + pills + body;
+    return clanCard + marksCard + renderArmyStatusCard() + pills + body;
   }
 
   // =========================================================================
@@ -2647,6 +2862,58 @@
           state.armyPlan.catalogFilter.addQty
         )
       );
+    });
+
+    drawer.querySelector("#st-marks-details")?.addEventListener("toggle", (e) => {
+      state.clanMarksOpen = e.currentTarget.open;
+    });
+    drawer.querySelector("#st-marks-enabled")?.addEventListener("change", (e) => {
+      ensureMapMarks().enabled = e.target.checked;
+      saveSettings();
+      applyMapDiplomacyRings();
+      render();
+    });
+    drawer.querySelector("#st-marks-auto")?.addEventListener("change", (e) => {
+      ensureMapMarks().autoFromRelations = e.target.checked;
+      saveSettings();
+      applyMapDiplomacyRings();
+      render();
+    });
+    drawer.querySelector("#st-marks-neutral")?.addEventListener("change", (e) => {
+      ensureMapMarks().showNeutral = e.target.checked;
+      saveSettings();
+      applyMapDiplomacyRings();
+      render();
+    });
+    drawer.querySelector("#st-marks-search")?.addEventListener("input", (e) => {
+      state.clanMarkSearch = e.target.value;
+      const pos = e.target.selectionStart;
+      state.clanMarksOpen = true;
+      render();
+      const refInp = drawer.querySelector("#st-marks-search");
+      if (refInp) {
+        refInp.focus();
+        try { refInp.setSelectionRange(pos, pos); } catch {}
+      }
+    });
+    drawer.querySelector("#st-marks-reset")?.addEventListener("click", () => {
+      ensureMapMarks().clanOverrides = {};
+      saveSettings();
+      applyMapDiplomacyRings();
+      render();
+    });
+    drawer.querySelectorAll("[data-mark-clan]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const fid = btn.dataset.markClan;
+        const val = btn.dataset.markVal;
+        const mm = ensureMapMarks();
+        if (!val) delete mm.clanOverrides[fid];
+        else mm.clanOverrides[fid] = val;
+        state.clanMarksOpen = true;
+        saveSettings();
+        applyMapDiplomacyRings();
+        render();
+      });
     });
 
     // Settings bindings

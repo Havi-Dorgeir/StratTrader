@@ -755,3 +755,115 @@
 .st-link:hover {
   text-decoration: underline;
 }
+
+/* StratTrader v0.6.2 — Map Diplomacy Rings around StratLords army markers (click-through!) */
+.army-icon-wrap.st-ring-enemy::before,
+.army-icon-wrap.st-ring-friend::before,
+.army-icon-wrap.st-ring-ally::before,
+.army-icon-wrap.st-ring-neutral::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 34px;
+  height: 34px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  pointer-events: none;
+  z-index: 0;
+  box-sizing: border-box;
+}
+
+.army-icon-wrap.army-figure-wrap.st-ring-enemy::before,
+.army-icon-wrap.army-figure-wrap.st-ring-friend::before,
+.army-icon-wrap.army-figure-wrap.st-ring-ally::before,
+.army-icon-wrap.army-figure-wrap.st-ring-neutral::before {
+  top: 62%;
+  width: 38px;
+  height: 38px;
+}
+
+.army-icon-wrap.st-ring-enemy::before {
+  border: 2.5px solid #ef4444;
+  background: rgba(239, 68, 68, 0.16);
+  box-shadow: 0 0 10px rgba(239, 68, 68, 0.85), inset 0 0 6px rgba(239, 68, 68, 0.45);
+}
+
+.army-icon-wrap.st-ring-friend::before {
+  border: 2.5px solid #22c55e;
+  background: rgba(34, 197, 94, 0.14);
+  box-shadow: 0 0 9px rgba(34, 197, 94, 0.78), inset 0 0 5px rgba(34, 197, 94, 0.35);
+}
+
+.army-icon-wrap.st-ring-ally::before {
+  border: 2.5px solid #3b82f6;
+  background: rgba(59, 130, 246, 0.14);
+  box-shadow: 0 0 9px rgba(59, 130, 246, 0.78), inset 0 0 5px rgba(59, 130, 246, 0.35);
+}
+
+.army-icon-wrap.st-ring-neutral::before {
+  border: 2px solid rgba(248, 250, 252, 0.88);
+  background: rgba(248, 250, 252, 0.08);
+  box-shadow: 0 0 6px rgba(248, 250, 252, 0.48);
+}
+
+.st-clan-mark-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 210px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.st-clan-mark-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 7px;
+  border-radius: 6px;
+  background: rgba(18, 13, 9, 0.62);
+  border: 1px solid rgba(214, 169, 93, 0.14);
+  font-size: 11.2px;
+}
+
+.st-clan-mark-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+}
+
+.st-mark-btns {
+  display: flex;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.st-mark-dot {
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.04);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  padding: 0;
+  opacity: 0.52;
+  transition: opacity 0.1s ease, border-color 0.1s ease, background 0.1s ease;
+}
+
+.st-mark-dot:hover {
+  opacity: 0.9;
+}
+
+.st-mark-dot.st-active {
+  opacity: 1;
+  border-color: #f6dca2;
+  background: rgba(214, 169, 93, 0.24);
+}

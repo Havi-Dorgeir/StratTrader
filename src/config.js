@@ -47,7 +47,7 @@
   });
 
   root.STRAT_CONFIG = Object.freeze({
-    VERSION: "0.6.1",
+    VERSION: "0.6.2",
     CAMPAIGN_ID: "main",
     SUPABASE_URL: "https://bgltfnjvlrnvysacmajf.supabase.co",
     SUPABASE_ANON_KEY: "sb_publishable_JoT6G7EtLcm2vaDv799FUA_I_TxJ7QJ",
@@ -73,7 +73,13 @@
       alertsEnabled: false,
       soundEnabled: true,
       showAutopilot: true,
-      futureFullAutoWalk: false // Reserved roadmap flag (disabled for account safety)
+      futureFullAutoWalk: false, // Reserved roadmap flag (disabled for account safety)
+      mapMarks: {
+        enabled: true,
+        autoFromRelations: true,
+        showNeutral: true,
+        clanOverrides: {} // { [factionId]: "enemy" | "friend" | "ally" | "neutral" | "none" }
+      }
     },
     DEFAULT_ARMY_PLAN: {
       subMode: "quick", // quick | catalog | pro

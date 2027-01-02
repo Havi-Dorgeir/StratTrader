@@ -416,6 +416,16 @@
       pairOptLine: "Оптимально: <strong>{0} ×{1}</strong> → прибыль <strong class=\"st-profit\">+{2}</strong> (~{3})",
       pairZeroLine: "Везти невыгодно — с учётом склада и спроса вы потеряете деньги.",
 
+      mapMarksTitle: "🎯 Кружки кланов на карте (Свой / Враг / Союзник)",
+      mapMarksEnable: "Подсвечивать отряды цветными кружками на карте",
+      mapMarksAuto: "Автоматически из дипломатии игры (свои 🟢, союз 🔵, враг 🔴)",
+      mapMarksNeutral: "Показывать белый кружок у нейтральных отрядов",
+      mapMarksSearch: "Поиск клана…",
+      mapMarksReset: "Сбросить ручные",
+      mapMarksLegend: "🔴 Враг · 🟢 Друг · 🔵 Союзник · ⚪ Нейтрал",
+      mapMarksEmpty: "Кланы ещё не загружены — нажмите «Обновить».",
+      mapMarksCount: "На карте: {0} отр.",
+
       safetyNote: "<strong>Безопасность:</strong> StratTrader v{0} не отправляет скрытых команд покупки/движения от вашего имени (нулевой риск бана)."
     },
 
@@ -702,6 +712,16 @@
       pairSellLine: "Sell 1 in {0}: <strong>{1}</strong> (demand {2}/{3})",
       pairOptLine: "Best qty: <strong>{0} ×{1}</strong> → profit <strong class=\"st-profit\">+{2}</strong> (~{3})",
       pairZeroLine: "Not profitable — stock surcharge and demand drop put this trade in the red.",
+
+      mapMarksTitle: "🎯 Map Clan Rings (Friend / Enemy / Ally)",
+      mapMarksEnable: "Highlight armies with colored rings on the map",
+      mapMarksAuto: "Auto-sync from game diplomacy (own 🟢, ally 🔵, hostile 🔴)",
+      mapMarksNeutral: "Show white ring around neutral armies",
+      mapMarksSearch: "Search clan…",
+      mapMarksReset: "Reset manual",
+      mapMarksLegend: "🔴 Enemy · 🟢 Friend · 🔵 Ally · ⚪ Neutral",
+      mapMarksEmpty: "Clans not loaded yet — click Refresh.",
+      mapMarksCount: "On map: {0} parties",
 
       safetyNote: "<strong>Account Safety:</strong> StratTrader v{0} never sends unattended buy/move mutations (zero ban risk)."
     },
@@ -990,6 +1010,16 @@
       pairOptLine: "En iyi adet: <strong>{0} ×{1}</strong> → kâr <strong class=\"st-profit\">+{2}</strong> (~{3})",
       pairZeroLine: "Kârlı değil — stok ve talep cezaları nedeniyle zarar edersiniz.",
 
+      mapMarksTitle: "🎯 Haritada Klan Halkaları (Dost / Düşman / Müttefik)",
+      mapMarksEnable: "Birlikleri haritada renkli halkalarla işaretle",
+      mapMarksAuto: "Oyun diplomasisinden otomatik al (kendi 🟢, müttefik 🔵, düşman 🔴)",
+      mapMarksNeutral: "Tarafsız birliklerde beyaz halka göster",
+      mapMarksSearch: "Klan ara…",
+      mapMarksReset: "Sıfırla",
+      mapMarksLegend: "🔴 Düşman · 🟢 Dost · 🔵 Müttefik · ⚪ Tarafsız",
+      mapMarksEmpty: "Klanlar yüklenmedi — Yenile'ye tıklayın.",
+      mapMarksCount: "Haritada: {0}",
+
       safetyNote: "<strong>Hesap Güvenliği:</strong> StratTrader v{0} gizli alım/hareket komutu göndermez (sıfır ban riski)."
     },
 
@@ -1276,6 +1306,16 @@
       pairSellLine: "Продаж 1 шт. у {0}: <strong>{1}</strong> (попит {2}/{3})",
       pairOptLine: "Оптимально: <strong>{0} ×{1}</strong> → прибуток <strong class=\"st-profit\">+{2}</strong> (~{3})",
       pairZeroLine: "Везти невигідно — через склад і попит ви підете в мінус.",
+
+      mapMarksTitle: "🎯 Кружки кланів на мапі (Свій / Ворог / Союзник)",
+      mapMarksEnable: "Підсвічувати загони кольоровими кружками на мапі",
+      mapMarksAuto: "Автоматично з дипломатії гри (свої 🟢, союз 🔵, ворог 🔴)",
+      mapMarksNeutral: "Показувати білий кружок у нейтральних загонів",
+      mapMarksSearch: "Пошук клану…",
+      mapMarksReset: "Скинути ручні",
+      mapMarksLegend: "🔴 Ворог · 🟢 Друг · 🔵 Союзник · ⚪ Нейтрал",
+      mapMarksEmpty: "Клани ще не завантажені — натисніть «Оновити».",
+      mapMarksCount: "На мапі: {0} заг.",
 
       safetyNote: "<strong>Безпека:</strong> StratTrader v{0} не надсилає прихованих команд купівлі/руху (нульовий ризик бану)."
     },
@@ -1564,6 +1604,16 @@
       pairOptLine: "Optimal: <strong>{0} ×{1}</strong> → Gewinn <strong class=\"st-profit\">+{2}</strong> (~{3})",
       pairZeroLine: "Nicht profitabel — Lageraufschlag und Nachfragerabatt verursachen Verlust.",
 
+      mapMarksTitle: "🎯 Clan-Ringe auf der Karte (Freund / Feind / Allianz)",
+      mapMarksEnable: "Trupps auf der Karte mit farbigen Ringen markieren",
+      mapMarksAuto: "Automatisch aus Spieldiplomatie (eigen 🟢, Allianz 🔵, Feind 🔴)",
+      mapMarksNeutral: "Weißen Ring um neutrale Trupps zeigen",
+      mapMarksSearch: "Clan suchen…",
+      mapMarksReset: "Zurücksetzen",
+      mapMarksLegend: "🔴 Feind · 🟢 Freund · 🔵 Allianz · ⚪ Neutral",
+      mapMarksEmpty: "Clans nicht geladen — Aktualisieren klicken.",
+      mapMarksCount: "Auf Karte: {0}",
+
       safetyNote: "<strong>Account-Sicherheit:</strong> StratTrader v{0} sendet keine automatischen Kauf-/Marschbefehle (kein Bannrisiko)."
     },
 
@@ -1851,6 +1901,16 @@
       pairOptLine: "Optymalnie: <strong>{0} ×{1}</strong> → zysk <strong class=\"st-profit\">+{2}</strong> (~{3})",
       pairZeroLine: "Nieopłacalne — dopłata za zapas i spadek popytu dają stratę.",
 
+      mapMarksTitle: "🎯 Kółka klanów na mapie (Swój / Wróg / Sojusznik)",
+      mapMarksEnable: "Podświetlaj oddziały kolorowymi kółkami na mapie",
+      mapMarksAuto: "Automatycznie z dyplomacji gry (swój 🟢, sojusz 🔵, wróg 🔴)",
+      mapMarksNeutral: "Pokaż białe kółko wokół neutralnych oddziałów",
+      mapMarksSearch: "Szukaj klanu…",
+      mapMarksReset: "Resetuj ręczne",
+      mapMarksLegend: "🔴 Wróg · 🟢 Przyjaciel · 🔵 Sojusznik · ⚪ Neutralny",
+      mapMarksEmpty: "Klany niezaładowane — kliknij Odśwież.",
+      mapMarksCount: "Na mapie: {0}",
+
       safetyNote: "<strong>Bezpieczeństwo konta:</strong> StratTrader v{0} nie wysyła ukrytych komend zakupu/ruchu (zero ryzyka bana)."
     },
 
@@ -2137,6 +2197,16 @@
       pairSellLine: "Vente 1 u. à {0} : <strong>{1}</strong> (demande {2}/{3})",
       pairOptLine: "Optimal : <strong>{0} ×{1}</strong> → profit <strong class=\"st-profit\">+{2}</strong> (~{3})",
       pairZeroLine: "Non rentable — la surtaxe de stock et la baisse de demande causent une perte.",
+
+      mapMarksTitle: "🎯 Cercles de clans sur la carte (Ami / Ennemi / Allié)",
+      mapMarksEnable: "Entourer les troupes de cercles colorés sur la carte",
+      mapMarksAuto: "Synchro auto avec la diplomatie (clan 🟢, allié 🔵, ennemi 🔴)",
+      mapMarksNeutral: "Afficher un cercle blanc autour des neutres",
+      mapMarksSearch: "Chercher un clan…",
+      mapMarksReset: "Réinitialiser",
+      mapMarksLegend: "🔴 Ennemi · 🟢 Ami · 🔵 Allié · ⚪ Neutre",
+      mapMarksEmpty: "Clans non chargés — cliquez Actualiser.",
+      mapMarksCount: "Sur la carte : {0}",
 
       safetyNote: "<strong>Sécurité :</strong> StratTrader v{0} n’envoie aucune action d’achat/mouvement cachée (risque de ban nul)."
     }
